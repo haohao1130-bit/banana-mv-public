@@ -106,13 +106,13 @@ body{max-width:980px}.workspaces{display:block}.workspaces>.workspace{order:0;ma
 <p class="muted">35B 先讀完整首排大綱，再分批寫鏡位。每槽驗收後立即存稿，停爐可接著填下一個缺稿槽。全曲丹方完成後可審閱或直接開拍。</p></div>
 <div id="director35-engine-row" hidden><label for="director-engine">導演引擎</label><select id="director-engine"><option value="35b" selected disabled>35B MoE 主導演（預設）</option><option value="9b">9B H3 特化導演（備援）</option></select><p id="director35-availability" class="muted"></p></div><label><input id="rewriter_thinking" type="checkbox"> 導演思考模式</label><details class="work-drawer" id="director-tuning"><summary><span>進階導演調校</span><small id="director-tuning-summary"></small></summary><div class="work-drawer-body"><div id="director35-options" class="action-loras" hidden><h4>35B MoE 調校</h4><label><input id="director35-mtp" type="checkbox" checked> MTP 加速（含視覺模式・實驗）</label><label for="director35-context">上下文容量</label><select id="director35-context"><option value="8192">8K</option><option value="16384" selected>16K</option><option value="32768">32K</option></select><label for="director35-cpu-moe">CPU 專家層數（越低越多專家在 GPU）</label><input id="director35-cpu-moe" type="number" min="24" max="40" step="1" value="29"><label for="director35-kv">KV Cache</label><select id="director35-kv"><option value="q8_0" selected>Q8_0</option><option value="q4_0">Q4_0</option><option value="f16">FP16</option></select><label for="director35-output">生成上限（思考＋正式稿）</label><select id="director35-output"><option value="2048">2K</option><option value="4096" selected>4K</option><option value="8192">8K</option><option value="12288">12K</option><option value="16384">16K</option></select><div id="director35-reasoning-row" hidden><label for="director35-reasoning">思考額度（獨立腦壓洩壓閥）</label><select id="director35-reasoning"><option value="-1" selected>不限（總生成額度仍有效）</option><option value="4096">4K</option><option value="8192">8K</option><option value="12288">12K</option></select><p class="muted">開啟思考時建議 32K Context／16K 總生成。有限思考額度至少保留4K給正式稿。若思考後交稿空白或截斷，會保留紀錄並關閉思考重試一次。</p></div><p class="muted">沿用原本通告單、角色圖片與接續影格；每次交稿後卸載35B，才交給 H3。MTP＋視覺尚待實機驗證；若失敗可關閉 MTP 重開新任務，不會暗中切回9B。</p></div><label><input id="lean_commission" type="checkbox" checked> 精簡通告單（推薦）</label><p class="muted">只給 9B 這段需要的事實：固定設定、目前服裝、上一段怎麼結束（含動作方向）、這段事件與歌聲。取消勾選回到舊版長規則，方便比較。</p><div id="rewriter-budget-row" hidden><label for="rewriter_budget">9B 生成上限（思考＋正式稿）</label><select id="rewriter_budget" disabled><option value="16384" selected>16K</option><option value="32768">32K</option></select></div></div></details></div><div class="row"><div><label>影片風格</label><select id="director"><option value="auto">自動導演</option><option value="performance">演唱</option><option value="dance">舞蹈</option><option value="action">武打</option><option value="band">樂團</option><option value="chase">追逐</option><option value="fantasy">奇幻</option><option value="story">劇情</option><option value="horror">懸疑</option><option value="comedy">搞笑</option></select></div><div><label>動作強度</label><select id="intensity"><option value="normal">自然</option><option value="high" selected>高動態</option><option value="extreme">電影級爆發</option></select></div></div><details id="professional-guidance" hidden><summary id="auto-lora-summary">自動導演的舞蹈與武術 LoRA</summary>
 <div id="martial-guidance" class="action-loras" hidden><h4>武術指導</h4><p class="muted">勾選後套用於武打段。</p>
-<div class="action-lora"><label><input id="lora_combat" type="checkbox"> Combat V2｜武術動作</label><label>權重 <input id="lora_combat_strength" type="number" min="0" max="1.2" step="0.05" value="0.5"></label><select id="lora_combat_trigger" aria-label="Combat 觸發詞"><option value="none" selected>無觸發（最穩）</option><option value="prfight2">強化：prfight2</option><option value="prfight2_prfin1">重特技：prfight2, prfin1</option></select></div>
-<div class="action-lora"><label><input id="lora_fight_flow" type="checkbox"> Fight Flow V2｜連續攻防</label><label>權重 <input id="lora_fight_flow_strength" type="number" min="0" max="1.2" step="0.05" value="0.65"></label><select id="lora_fight_flow_mode" aria-label="Fight Flow 交互模式"><option value="unarmed" selected>徒手攻防</option><option value="melee">近戰兵器</option><option value="gunfu">Gun-fu</option></select></div>
+<div class="action-lora"><label><input id="lora_combat" type="checkbox" checked> Combat V2｜武術動作</label><label>權重 <input id="lora_combat_strength" type="number" min="0" max="1.2" step="0.05" value="0.5"></label><select id="lora_combat_trigger" aria-label="Combat 觸發詞"><option value="none" selected>無觸發（最穩）</option><option value="prfight2">強化：prfight2</option><option value="prfight2_prfin1">重特技：prfight2, prfin1</option></select></div>
+<div class="action-lora"><label><input id="lora_fight_flow" type="checkbox" checked> Fight Flow V2｜連續攻防</label><label>權重 <input id="lora_fight_flow_strength" type="number" min="0" max="1.2" step="0.05" value="0.65"></label><select id="lora_fight_flow_mode" aria-label="Fight Flow 交互模式"><option value="unarmed" selected>徒手攻防</option><option value="melee">近戰兵器</option><option value="gunfu">Gun-fu</option></select></div>
 </div>
 <div id="dance-guidance" class="action-loras" hidden><h4>舞蹈指導（實驗）</h4>
-<div class="action-lora"><label><input id="lora_dance" type="checkbox"> 舞蹈指導（實驗）</label><label>權重 <input id="lora_dance_strength" type="number" min="0" max="1" step="0.05" value="0.70"></label></div>
-<div class="action-lora"><label><input id="lora_beat_sync" type="checkbox"> 節拍指導（實驗）</label><label>權重 <input id="lora_beat_sync_strength" type="number" min="0" max="2" step="0.05" value="1.00"></label></div>
-<div class="action-lora"><label><input id="lora_choreography" type="checkbox"> 編舞指導（實驗）</label><label>權重 <input id="lora_choreography_strength" type="number" min="0" max="1" step="0.05" value="0.40"></label></div>
+<div class="action-lora"><label><input id="lora_dance" type="checkbox" checked> 舞蹈指導（實驗）</label><label>權重 <input id="lora_dance_strength" type="number" min="0" max="1" step="0.05" value="0.70"></label></div>
+<div class="action-lora"><label><input id="lora_beat_sync" type="checkbox" checked> 節拍指導（實驗）</label><label>權重 <input id="lora_beat_sync_strength" type="number" min="0" max="2" step="0.05" value="1.00"></label></div>
+<div class="action-lora"><label><input id="lora_choreography" type="checkbox" checked> 編舞指導（實驗）</label><label>權重 <input id="lora_choreography_strength" type="number" min="0" max="1" step="0.05" value="0.40"></label></div>
 <p class="muted">勾選後套用於舞蹈段。請先安裝相應模型。</p></div></details><label><input id="dynamic_cuts" type="checkbox" checked> 音樂導向動態切鏡</label><p class="muted">自動模式依故事與排除條件選擇適合的模式；音樂分析提供強弱與時機。各模式有具體動作、反應及鏡頭規則，切鏡與效果仍需看片確認。</p><details class="work-drawer" id="director-analysis"><summary><span>音樂分析與人物一致性</span><small id="director-analysis-summary"></small></summary><div class="work-drawer-body"><label><input id="audio_analysis" type="checkbox" checked> 音樂分析引導（強弱、起音、停頓）</label><p class="muted">先在本機分析歌曲，再把分段時間資訊交給 9B。節奏僅為估計；不辨識歌詞、情緒或副歌，可關閉對照。</p>
 <label><input id="music_structure" type="checkbox" checked> 音樂結構分析（節拍、副歌、橋段、Solo）</label><p class="muted">先分析整首歌，讓 9B 配合段落轉折安排鋪陳與爆點。結果是模型預測；首次需下載模型，CPU 分析需要額外時間。需同時開啟上方音樂分析引導。</p>
 <label><input id="face_identity" type="checkbox" checked> 人物身分優先（Face Identity Lock V1）</label><p class="muted">最終提示詞保留原圖人物特徵，容許表情、側臉與動作。屬文字引導，效果待實測；可關閉作對照。</p></div></details></section><section class="work-group"><h3>04｜煉丹配置</h3><div class="quick-grid"><div class="row"><div><label>生成模式</label><select id="mode"><option value="independent">① 獨立分段</option><option value="chain">② 末幀接續</option><option value="chain5" selected>③ 末五幀接續｜5070 預設</option></select></div><div><label>每段長度</label><select id="segment"><option value="5">5 秒｜低顯存備用</option><option value="10">10 秒</option><option value="15" selected>15 秒｜5070 預設</option></select></div></div><h4 id="generation-settings-title" class="sr-only">畫幅與生成設定</h4><div class="row"><div><label for="aspect">畫面比例</label><select id="aspect"><option>16:9</option><option>9:16</option><option>4:5</option><option>1:1</option></select></div><div><label for="resolution">生成解析度</label><select id="resolution"><option value="480p" selected>480P｜5070 預設</option><option value="720p">720P｜高畫質（較慢，注意顯存）</option><option value="576p">576P｜正式製作</option><option value="640p">640P｜中間（測顯存上限）</option><option value="360p">360P｜草稿（4 步，只看劇本）</option></select></div></div><div><label for="width">橫向寬度（依比例自動設定）</label><input id="width" type="number" value="854" readonly aria-describedby="size-help"></div><p id="size-help" class="muted" aria-live="polite"></p><div><label for="sampling-steps">PRISM INT8 採樣步數</label><select id="sampling-steps"><option value="8">8 步</option><option value="10" selected>10 步（預設）</option><option value="12">12 步（實驗）</option></select></div></div><details class="work-drawer" id="motion-tuning"><summary><span>動作修復／退果凍</span><small id="motion-tuning-summary"></small></summary><div class="work-drawer-body"><div id="anti-jelly-settings" class="action-loras" hidden><h4>高速動態修復｜退果凍</h4>
@@ -137,7 +137,7 @@ body{max-width:980px}.workspaces{display:block}.workspaces>.workspace{order:0;ma
 <div id="fast-vsr-settings" hidden>
 <label><input id="fast-vsr" type="checkbox" aria-describedby="fast-vsr-help"> 快速出片（備用）｜480P 六步＋自動升 2K</label>
 <p id="fast-vsr-help" class="muted">適用於新專案。保留 480P 母片，合成完成後使用 RTX VSR 另存 2K 版。</p>
-</div></div></details><details class="work-drawer" id="finishing-tuning"><summary><span>人物修復／升頻／Seed</span><small id="finishing-tuning-summary"></small></summary><div class="work-drawer-body"><div id="face-refine-settings" hidden><label><input id="face_refine" type="checkbox"> 遠景救臉（實驗性）</label><label for="face_refine_reference">角色臉部參考圖編號</label><input id="face_refine_reference" type="number" min="1" max="9" value="1"><label for="face_refine_reference_2">第二位角色的參考圖編號（選填）</label><input id="face_refine_reference_2" type="number" min="1" max="9" placeholder="例如 2"><p class="muted">依已上傳圖片的順序填寫。雙人依序修臉，各用一張單人參考圖。</p><p class="muted">需配置本機 H3-FaceRefine API 工作流。完成後另存候選，可在毛片放映室選版。</p><label><input id="upscale_1080p" type="checkbox"> 一鍵升丹 2K（1440P）</label><p class="muted">使用 NVIDIA RTX 放大。同時啟用遠景修臉時，會先升頻再修臉。</p></div><p class="muted">Kitchen 與 SOL 可各自開關；新專案預設十步。</p><label for="seed">Seed（留空隨機）</label><input id="seed" type="number" min="0" max="281474976710655" step="1"></div></details><input id="rewrite_retries" type="hidden" value="5"><input id="persistent_scene_state" type="checkbox" hidden disabled></section><div class="row work-submit"><button id="generate" type="submit">直接煉丹</button><button id="plan-first" type="submit" class="secondary">先搓丹方</button></div><p class="muted">直接煉丹：規劃後接著生成。先搓丹方：先看 9B 的各段故事，確認後才開爐。</p></form>
+</div></div></details><details class="work-drawer" id="finishing-tuning"><summary><span>人物修復／升頻／Seed</span><small id="finishing-tuning-summary"></small></summary><div class="work-drawer-body"><div id="face-refine-settings" hidden><label><input id="face_refine" type="checkbox"> 遠景救臉（實驗性）</label><label for="face_refine_reference">角色臉部參考圖編號</label><input id="face_refine_reference" type="number" min="1" max="9" value="1"><label for="face_refine_reference_2">第二位角色的參考圖編號（選填）</label><input id="face_refine_reference_2" type="number" min="1" max="9" placeholder="例如 2"><p class="muted">依已上傳圖片的順序填寫。雙人依序修臉，各用一張單人參考圖。</p><p class="muted">需配置本機 H3-FaceRefine API 工作流。完成後另存候選，可在毛片放映室選版。</p><label><input id="upscale_1080p" type="checkbox"> 一鍵升丹 2K（1440P）</label><p class="muted">使用 NVIDIA RTX 放大。同時啟用遠景修臉時，會先升頻再修臉。</p></div><p class="muted">Kitchen 與 SOL 可各自開關；新專案預設十步。</p><label for="seed">Seed（留空隨機）</label><input id="seed" type="number" min="0" max="281474976710655" step="1"></div></details><input id="rewrite_retries" type="hidden" value="5"><input id="persistent_scene_state" type="checkbox" hidden disabled></section><div class="row work-submit"><button id="generate" type="submit">直接煉丹</button><button id="plan-first" type="submit" class="secondary">先搓丹方</button></div><p class="muted">直接煉丹：規劃後接著生成。先搓丹方：先看導演排好的各段故事，確認後才開爐。</p></form>
 </section><section class="card workspace" id="workspace-furnace" aria-labelledby="workspace-furnace-title" hidden><h2 id="workspace-furnace-title">🔥 煉丹爐</h2><button type="button" id="mobile-furnace-start" class="secondary workspace-shortcut">直接煉丹</button>
 <button id="resume-project" type="button" hidden>續跑未完成段落</button><button id="promote-draft" type="button" hidden>✨ 草稿定稿：用同一份提示詞升級 720P 八步</button><p class="muted">Colab ③ 勾選作品存到雲端硬碟後，可在下次啟動接回專案；未勾選則只列出本次執行階段的專案。</p><p id="job-seed" class="muted" style="overflow-wrap:anywhere;user-select:text" aria-live="polite">本次 Seed：尚未開始</p><p id="rewrite-status" class="muted" aria-live="polite"></p><p id="director-summary" class="muted" aria-live="polite"></p><p id="audio-summary" class="muted" aria-live="polite"></p><details id="music-structure-details" hidden><summary>音樂段落預測</summary><pre id="music-structure-text" style="white-space:pre-wrap"></pre></details><section id="recipe-review" class="dan-review" hidden><h2>丹方已備妥・待確認</h2><p class="muted">各段事件已規劃完成，確認後直接使用這份丹方、圖片與歌曲開爐，不會重傳或重排。</p><button id="approve-recipe" type="button">丹方無誤，開爐</button><p id="recipe-feedback" class="muted" role="status"></p><details id="recipe-plan-details" open><summary>查看完整丹方與人物分工（選填）</summary><pre id="recipe-text" style="white-space:pre-wrap;overflow-wrap:anywhere;font:inherit"></pre></details></section><details id="event-plan-details" class="event-plan-card" hidden><summary>📋 各段事件規劃（展開／收合）</summary><p class="muted">先核對每段事件與人物分工，再查看下面的生成進度和丹藥檢查。</p><pre id="event-plan-text" style="white-space:pre-wrap;overflow-wrap:anywhere;font:inherit"></pre></details><section id="dan-fire" class="dan-fire" aria-labelledby="dan-fire-title" hidden>
  <div class="dan-fire-head"><div><h3 id="dan-fire-title">🔥 蕉宗丹火鑑測儀</h3><p class="muted" id="dan-fire-device">天機尚未接通</p></div><strong id="dan-fire-state">候測</strong></div>
@@ -278,7 +278,7 @@ body{max-width:980px}.workspaces{display:block}.workspaces>.workspace{order:0;ma
   <p id="comfy-progress-label" class="muted"></p>
   <progress id="comfy-progress-bar" aria-labelledby="comfy-progress-label"></progress>
 </div></div><p id="scene-state-summary" class="muted" hidden></p><p id="status" role="status">預設 15 秒、480P、末五幀接續、PRISM INT8 十步；35B 主導演、退果凍與第二輪 Sparse（RTX 5070）。\n若顯存不足，改用 5 秒、480P 測試，再逐步增加片長。</p></section><section class="card workspace" id="workspace-review" aria-labelledby="workspace-review-title" hidden><h2 id="workspace-review-title">🎞️ 毛片室</h2><p class="muted" id="workspace-review-empty">完成段落會在這裡顯示，可檢查提示詞、重拍、選版與下載。</p><p id="output-location" class="muted" style="overflow-wrap:anywhere" hidden></p><section id="master-review" hidden><h3>完整作品版本</h3><p class="muted">每次重新合成會保留歷史版本；啟用 2K 時，新母片會重新升頻。</p><div id="master-list" class="dan-toolbar"></div></section><div id="final-previews" class="final-previews" hidden><section class="final-preview" aria-labelledby="master-title"><h3 id="master-title">母片 · 成片操作</h3><video id="video" controls playsinline preload="metadata" hidden></video><a id="download" hidden>下載母片 ↓</a><a id="native-sound-download" hidden>下載原生聲音 MP3</a><p id="native-sound-status" class="muted" hidden></p><button type="button" id="upscale-again" class="secondary" hidden>升級目前母片至 2K</button></section><section class="final-preview" aria-labelledby="refined-title"><h3 id="refined-title">修臉版</h3><p id="refined-status" class="muted" role="status"></p><video id="refined-video" controls playsinline preload="metadata" hidden></video><a id="refined-download" download="" hidden>下載修臉版 ↓</a><p id="refined-output" class="muted" hidden></p></section><section id="upscale-preview" class="final-preview" hidden><h3 id="upscale-title">2K 成品</h3><p id="upscale-status" class="muted"></p><video id="upscale-video" controls playsinline preload="metadata" hidden></video><a id="upscale-download" download="" hidden>下載 2K ↓</a><button type="button" id="upscale-play" class="secondary" hidden>播放 2K</button></section></div><details id="rewritten-panel"><summary>查看改寫後提示詞</summary><label for="prompt-segment">選擇段落</label><select id="prompt-segment" disabled><option value="">尚無提示詞</option></select><p id="prompt-note" class="muted">顯示最後實際送入 H3 的提示詞，含角色身分與音訊規則。</p><textarea id="rewritten-prompt" rows="14" readonly aria-label="實際生成提示詞" placeholder="各段完成改寫後，提示詞會顯示在這裡。"></textarea><details id="scene-state-details" hidden><summary>查看本段狀態 Debug（導演規劃，非視覺驗證）</summary><pre id="scene-state-debug" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:360px;overflow:auto;font:inherit"></pre></details><button id="copy-prompt" class="secondary" type="button" disabled>複製這段提示詞</button><p id="copy-feedback" class="muted" role="status"></p></details><p class="notice">獨立版：每段使用同一組參考圖片。<br>接續版：以上一段最後一幀作為下段首幀，並保留所選圖片參考；此版尚未使用多幀動作上下文。<br>歌曲在生成時以 lock_source 驅動，最後混入一次原曲；選填音效軌則另以低音量疊加。口型仍需看片確認。</p><section id="clip-review" class="dan-review" hidden><h2>丹藥檢查</h2><p id="clip-review-help" class="muted">每段可重配 9B 丹方或貼完整 H3 提示詞回爐；獨立模式仍支援批次回爐與確認凝丹。</p><p id="clip-chain-note" class="muted" hidden>末幀接續：變更上一段時，後段應重新接拍。</p><div id="clip-legacy-toolbar" class="dan-toolbar"><button id="clips-all" type="button" class="secondary">全選已完成丹藥</button><button id="clips-clear" type="button" class="secondary">清除勾選</button><button id="clips-condense" type="button" disabled>確認凝丹</button><button id="clips-retake" type="button" disabled>將所選丹藥回爐重煉</button></div><p id="clip-review-status" class="muted" role="status" aria-live="polite"></p><div id="clip-list"></div></section></section></main>
-<footer>圖片、歌曲及成片留在你的 Colab／所選 Google Drive 資料夾；不會上傳至本專案 GitHub。運算會使用 Colab GPU。</footer>
+<footer>圖片、歌曲及成片都留在這台電腦的專案資料夾，不會上傳到 GitHub；運算使用本機的 RTX 5070。</footer>
 <dialog id="help-dialog" aria-labelledby="help-title" aria-describedby="help-intro">
   <div class="guide-header"><h2 id="help-title">📖 開爐指南</h2><button id="close-help" type="button" class="secondary" aria-label="關閉操作說明" autofocus>關閉 ✕</button></div>
   <div class="guide-content">
@@ -1170,7 +1170,140 @@ syncMobileFurnace();
  void refresh();
  setInterval(refresh, 3000);
 })();
-</script><style>.preset-row{display:flex;gap:8px;margin:6px 0;flex-wrap:wrap}.preset-row select,.preset-row input{flex:1 1 180px;min-width:0}.action-loras{border:1px solid #5a4a2a;border-radius:10px;padding:8px 10px;margin:8px 0}.action-lora{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin:6px 0}.action-lora input[type=number]{width:5em}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}</style><script>
+</script><style>.preset-row{display:flex;gap:8px;margin:6px 0;flex-wrap:wrap}.preset-row select,.preset-row input{flex:1 1 180px;min-width:0}.action-loras{border:1px solid #5a4a2a;border-radius:10px;padding:8px 10px;margin:8px 0}.action-lora{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin:6px 0}.action-lora input[type=number]{width:5em}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+/* ===== 蕉宗丹房 visual layer v2 =====
+   Ink-lacquer panels, paper-slip writing fields, gold for steps, cinnabar for
+   the furnace action. CSS only: every id, class and script hook is unchanged. */
+:root{
+  --ink:#15161a;--lacquer:#1e1f25;--lacquer-2:#272830;--line:#34353e;--line-2:#4a4b55;
+  --paper:#e8dfca;--paper-hover:#efe7d4;--paper-ink:#2b2418;--paper-line:#b8a888;--paper-hint:#7d7260;
+  --gold:#d8b25a;--gold-soft:#d8b25a30;--cinnabar:#b5361f;--cinnabar-hover:#c8432a;
+  --text:#ece7db;--text-2:#b4afa3;--text-3:#8b877d;
+  --serif:"Noto Serif TC","Source Han Serif TC","Songti TC","PMingLiU",serif;
+  --sans:system-ui,"Noto Sans TC","Microsoft JhengHei","PingFang TC",sans-serif;
+  color-scheme:dark;font-family:var(--sans);background:var(--ink);color:var(--text)
+}
+body{max-width:780px;background:var(--ink);padding:24px 20px 40px}
+a{color:var(--gold)}
+.muted,small,.work-group p.muted,.notice,footer{color:var(--text-3)}
+
+/* header: brand on the left, quiet tool row */
+.studio-header{align-items:center;margin-bottom:18px}
+.brand-logo{width:56px;height:56px;font-size:32px;border-radius:16px;background:var(--lacquer-2);border:1px solid var(--line-2)}
+.brand-name{color:var(--text-3);letter-spacing:.08em;font-weight:600}
+.brand h1{font-family:var(--serif);font-weight:700;font-size:26px;letter-spacing:.06em;color:var(--text)}
+.studio-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:flex-end}
+.studio-tools button{min-height:38px;padding:8px 12px;font-size:13px;border-radius:999px}
+.build-info{color:var(--text-3)}
+
+/* tabs */
+.workspace-nav{background:var(--lacquer);border:1px solid var(--line);border-radius:14px;padding:6px;gap:6px}
+.workspace-nav button{border-radius:10px;font-weight:600}
+.workspace-nav button[aria-pressed=true]{background:var(--gold);color:#241b08;border:0}
+.workspace-nav button:not([aria-pressed=true]){background:transparent;color:var(--text-2);border:1px solid transparent}
+.workspace-nav button:not([aria-pressed=true]):hover{color:var(--text);background:var(--lacquer-2)}
+
+/* buttons */
+button{background:var(--gold);color:#241b08;border-radius:10px}
+.secondary,button.secondary{background:var(--lacquer-2);color:var(--text);border:1px solid var(--line-2)}
+.secondary:hover,button.secondary:hover{border-color:var(--gold)}
+button:focus-visible,a:focus-visible,summary:focus-visible,input:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
+
+/* one level of panels; the four steps sit on a rail */
+.card,.card.workspace{background:transparent;border:0;padding:0;border-radius:0}
+.card.workspace>h2{font-family:var(--serif);font-size:22px;letter-spacing:.06em;margin:14px 0 4px}
+#workspace-setup form{position:relative}
+.work-group{position:relative;background:var(--lacquer);border:1px solid var(--line);border-radius:16px;padding:20px 20px 18px 20px;margin:16px 0}
+.work-group>h3:first-child{display:flex;align-items:center;gap:12px;margin:0 0 6px;font-family:var(--serif);font-size:20px;letter-spacing:.06em;color:var(--text);border:0;padding:0}
+.work-group h3{font-size:15px;color:var(--text);margin:20px 0 6px;font-weight:700}
+.work-group h4{color:var(--text)}
+.work-group label{color:var(--text);font-weight:600;font-size:14.5px;margin:16px 0 7px}
+.work-group label:has(>input[type=checkbox]){display:flex;align-items:center;gap:10px;font-weight:600}
+.work-group p.muted{font-size:12.5px;line-height:1.6;margin:6px 0 4px}
+
+/* paper-slip fields: the one bold choice — anything you type into is paper */
+input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]),select,textarea{
+  background:var(--paper);color:var(--paper-ink);border:1px solid var(--paper-line);border-radius:10px;
+  padding:11px 12px;box-shadow:inset 0 1px 0 #fff6,0 1px 0 #0006;transition:background .15s,box-shadow .15s}
+input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]):hover,select:hover,textarea:hover{background:var(--paper-hover)}
+input:focus,select:focus,textarea:focus{outline:none;background:#f5eedd;box-shadow:0 0 0 3px var(--gold-soft),inset 0 1px 0 #fff6}
+input:disabled,select:disabled,textarea:disabled{opacity:.55}
+::placeholder{color:var(--paper-hint);opacity:1}
+select{appearance:none;-webkit-appearance:none;padding-right:34px;background-image:linear-gradient(45deg,transparent 50%,var(--paper-ink) 50%),linear-gradient(135deg,var(--paper-ink) 50%,transparent 50%);background-position:calc(100% - 18px) 50%,calc(100% - 13px) 50%;background-size:5px 5px;background-repeat:no-repeat}
+select option{background:#f2ead8;color:var(--paper-ink)}
+textarea{line-height:1.7}
+input[type=checkbox]{accent-color:var(--gold);width:18px;height:18px;flex:none;margin:0}
+
+/* file pickers: a single button, the slot shows the file name */
+input[type=file]{width:100%;padding:0;border:0;background:transparent;color:var(--text-2);font-size:13px}
+input[type=file]::file-selector-button{font:inherit;font-weight:600;margin-right:10px;padding:9px 14px;border:1px solid var(--line-2);border-radius:999px;background:var(--lacquer-2);color:var(--text);cursor:pointer}
+input[type=file]::file-selector-button:hover{border-color:var(--gold)}
+.reference-slot input[type=file]{font-size:0}
+.reference-slot input[type=file]::file-selector-button{font-size:13px;margin:0;width:100%}
+
+/* reference slots: dashed = empty, gold = filled */
+.work-group .reference-slots{grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.reference-slot,.work-group .reference-slot{background:var(--ink);border:1.5px dashed var(--line-2);border-radius:12px;padding:10px}
+.reference-slot label,.work-group .reference-slot label{margin:0 0 8px;font-size:12.5px;color:var(--text-2);font-weight:600}
+.reference-slot:has(img){border-style:solid;border-color:var(--gold)}
+.reference-slot:has(img) label{color:var(--gold)}
+.reference-slot p{color:var(--text-3)}
+.reference-slot img,.work-group .reference-slot img{height:110px;background:#0e0f12}
+
+/* drawers: secondary settings, visibly quieter than the fields */
+.work-drawer,details.action-loras-box{background:transparent;border:1px solid var(--line);border-radius:12px;margin:10px 0}
+.work-drawer>summary{color:var(--text);font-weight:600;min-height:46px}
+.work-drawer>summary small{color:var(--text-3)}
+.work-drawer>summary::after{color:var(--text-3)}
+.work-drawer[open]{background:#1a1b20}
+.work-drawer[open]>summary{border-bottom:1px solid var(--line)}
+.work-drawer-body{padding:4px 14px 14px}
+details:not(.work-drawer)>summary{color:var(--text-2);font-weight:600;padding:6px 0}
+#professional-guidance{margin:14px 0}
+#dance-guidance,#martial-guidance{background:var(--ink);border:1px solid var(--line);border-radius:10px}
+#dance-guidance h4,#martial-guidance h4{color:var(--gold)}
+#dance-guidance .action-lora,#martial-guidance .action-lora{border-bottom-color:var(--line)}
+
+/* the furnace action: cinnabar, docked as a toolbar */
+.work-submit{background:#15161ae6;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid var(--line-2);border-radius:14px;padding:8px;margin-top:18px;box-shadow:0 -10px 30px #000a}
+#generate{background:var(--cinnabar);color:#fff4e6;font-size:16px;letter-spacing:.12em;font-family:var(--serif)}
+#generate:hover{background:var(--cinnabar-hover)}
+#plan-first{font-size:16px;letter-spacing:.12em;font-family:var(--serif)}
+
+/* furnace and review workspaces share the palette */
+.progress-summary,.alchemy-hero,.dan-card,.dan-fire,.recipe-review,.final-preview{border-color:var(--line-2)}
+.progress-summary{background:var(--lacquer)}
+#help-dialog{background:var(--lacquer);border-color:var(--line-2)}
+.guide-header{background:var(--lacquer-2);border-color:var(--line)}
+
+/* phones */
+@media(max-width:640px){
+  body{padding:14px 12px calc(var(--workspace-nav-height,105px) + 96px)}
+  .studio-header{gap:10px;margin-bottom:12px}
+  .brand{flex:1 1 100%}
+  .brand-logo{width:46px;height:46px;font-size:26px;border-radius:13px}
+  .brand h1{font-size:21px}
+  .studio-tools{flex-wrap:nowrap;justify-content:flex-start;overflow-x:auto;width:100%;padding-bottom:2px;scrollbar-width:none}
+  .studio-tools::-webkit-scrollbar{display:none}
+  .studio-tools button{flex:none;white-space:nowrap}
+  .build-info{display:none}
+  .workspace-nav{background:#15161af2;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-color:var(--line-2)}
+  .work-group{padding:16px 14px;border-radius:14px;margin:12px 0}
+  .work-group>h3:first-child{font-size:18px}
+  .work-group .reference-slots{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+  .reference-slot,.work-group .reference-slot{padding:6px}
+  .reference-slot label,.work-group .reference-slot label{font-size:11px;margin-bottom:6px}
+  .reference-slot p{font-size:11px;margin:4px 0 0}
+  .reference-slot input[type=file]::file-selector-button{padding:7px 4px;font-size:12px}
+  .reference-slot img,.work-group .reference-slot img{height:72px}
+  .work-submit{position:fixed;left:0;right:0;bottom:var(--workspace-nav-height,105px);margin:0;z-index:23;border-radius:14px 14px 0 0;border-width:1px 0 0;background:#15161af2;box-shadow:0 -10px 24px #0009}
+  .preset-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px}
+  .preset-row:has(input){grid-template-columns:minmax(0,1fr) auto}
+  .preset-row button{padding:10px 14px}
+  .workspace-nav button{min-height:44px}
+  .work-submit button{min-height:46px;padding:10px}
+}
+</style><script>
 // 共同設定組合：圖片1–9＋共同設定文字取名儲存，新專案一鍵載入；圖片留在素材庫不重傳。
 (function(){
  let presets=[];
