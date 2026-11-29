@@ -216,6 +216,14 @@ it. These are creative aspirations, not additional acceptance gates.
 """
 
 
+# Logged thinking spent most of its tokens restating the input and drafting the
+# answer twice before writing it a third time.
+THINKING_RULE = ('THINKING: keep your reasoning short and decision-focused. Do not restate or '
+                 'summarise the input, and do not draft the answer prose inside your reasoning. '
+                 'Decide only what is not already given (structure, camera choices, continuity '
+                 'risks), then write the final answer directly.')
+
+
 def creative_system(system):
     """Add the artistic benchmark to a creative drafting system prompt."""
     return system + '\n\n' + CREATIVE_QUALITY
@@ -323,6 +331,8 @@ def _rewrite(cfg,system,parts,job_id,stopped):
     from banana_mv import services as backend
     lab = load()
     o = dict(cfg['director35'])
+    if cfg['rewriter']['thinking']:
+        system = system + '\n\n' + THINKING_RULE
     msg = messages(system,parts)
     vision = isinstance(msg[1]['content'],list)
     _stats(vision=vision)
