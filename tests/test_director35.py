@@ -21,7 +21,7 @@ class Director35Tests(unittest.TestCase):
         self.assertIsNone(director35.options({'director_engine':'9b'}))
     def test_default_mtp_and_experts(self):
         self.assertEqual(director35.options({'director_engine':'35b'}),
-                         {'ctx':16384,'moe':36,'kv':'q8_0','mtp':True,'max_tokens':4096,'reasoning_budget':-1})
+                         {'ctx':16384,'moe':30,'kv':'q8_0','mtp':True,'max_tokens':4096,'reasoning_budget':-1})
     def test_thinking_defaults_and_reserve(self):
         opts=director35.options({'director_engine':'35b','rewriter_thinking':True})
         self.assertEqual((opts['ctx'],opts['max_tokens'],opts['reasoning_budget']),(32768,16384,-1))
