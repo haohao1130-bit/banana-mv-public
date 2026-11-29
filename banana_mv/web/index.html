@@ -319,7 +319,7 @@ function showWorkspace(name,scroll=true){
  }
  if(name==='review')$('workspace-review-empty').hidden=!$('clip-review').hidden||!$('final-previews').hidden;
  if(name!=='setup')$('workspace-project').open=false;
- if(scroll)window.scrollTo({top:0,behavior:'auto'});
+ if(scroll&&!matchMedia('(min-width:1180px)').matches)window.scrollTo({top:0,behavior:'auto'});
 }
 $('workspace-setup-tab').onclick=()=>showWorkspace('setup');
 $('workspace-review-tab').onclick=()=>showWorkspace('review');
@@ -1308,6 +1308,19 @@ details:not(.work-drawer)>summary{color:var(--text-2);font-weight:600;padding:6p
   .preset-row button{padding:10px 14px}
   .workspace-nav button{min-height:44px}
   .work-submit button{min-height:46px;padding:10px}
+}
+
+/* Desktop: show the studio, furnace and review side by side instead of phone tabs. */
+@media(min-width:1180px){
+body{max-width:1600px;padding:24px 28px}
+.workspace-nav{display:none}
+.workspaces{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:20px;align-items:start}
+.workspaces>.workspace[hidden]{display:block!important}
+#workspace-setup{grid-column:1;grid-row:1/span 2}
+#workspace-furnace{grid-column:2;grid-row:1}
+#workspace-review{grid-column:2;grid-row:2}
+.workspaces .progress-summary{top:8px}
+.work-group .reference-slots{grid-template-columns:repeat(4,minmax(0,1fr))}
 }
 </style><script>
 // 共同設定組合：圖片1–9＋共同設定文字取名儲存，新專案一鍵載入；圖片留在素材庫不重傳。
