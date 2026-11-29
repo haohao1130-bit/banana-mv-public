@@ -12,7 +12,7 @@ MODES={
 'comedy':'Deadpan setup, complication, reaction and visual payoff.'
 }
 KEYWORDS=[('action','武打 打鬥 切磋 戰鬥 fight battle'),('dance','跳舞 舞蹈 熱舞 dance'),('band','樂團 吉他 鼓手 貝斯 band guitar'),('chase','追逐 跑酷 飛車 chase parkour'),('fantasy','魔法 法術 變身 召喚 magic'),('horror','恐怖 驚悚 懸疑 horror'),('comedy','搞笑 惡搞 爆笑 comedy'),('story','劇情 回憶 愛情 失戀 story romance')]
-INTENSITY={'normal':'Natural grounded action.','high':'Energetic but readable action and camera movement.','extreme':'Cinematic peaks, preserve readable motion and identity.'}
+INTENSITY={'normal':'Natural grounded action.','high':'Assertive, readable action with wider camera arcs and more frequent motivated cuts. Keep all performer and camera motion at the source track tempo; intensify through amplitude and framing, never through speed.','extreme':'Bold peaks through larger camera arcs, stronger framing contrast and dramatic reaction close-ups. Keep all performer and camera motion at the source track tempo; no sped-up, rapid or time-lapse movement, and preserve readable identity.'}
 ORIGINAL_CUT_GUIDANCE = ('Use motivated editorial cuts and distinct camera compositions around 3–5 seconds where possible; '
                          'short transition shots may appear anywhere. Cuts are flexible, not fixed to segment boundaries.')
 def _legacy_director_prompt(req, seconds):
