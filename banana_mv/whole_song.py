@@ -80,6 +80,7 @@ OUTLINE_SYSTEM = """你是 BANANAMV 的編劇。你只寫「共同設定」與�
 - 用音樂段落和 SRT 對齊事件；不抄歌詞，不編 SRT，沒有 SRT 的區間不判定為間奏或靜音。
 - 有 SRT 才知道誰在唱；沒標聲部就不指定，不叫角色停下來站著唱。
 - 不用空泛詞：epic、cinematic、壯觀、震撼、充滿能量。
+- 人物一律照 cast_bindings 的 S 標籤與原名稱呼，不翻譯成其他譯名，也不互換；setup 不重寫已綁定的角色。
 - 欄位內容用使用者劇本的語言。
 
 參考索引：BANANAMV 有一份實拍驗證過的範例索引，列在 REFERENCE INDEX。不要盲猜拍法：段落的活動或曲風符合某一列時，把該列的關鍵字寫進 style（例如詠春對打寫「wing chun push hands」），Python 會在導演階段調出那份範例。沒有相符的就留空，導演會依通則寫。"""
@@ -109,7 +110,9 @@ reveal. Vary shot count by action, preserving deliberate long takes.
 Use measured or predicted music features as clues. Honor explicit SRT times and
 roles. Do not copy lyrics, recite them, or add subtitles. Untagged time does not
 imply silence. Do not invent heard sounds or new picture references.
-Deliver only this batch. Reserve the ending for its assigned slot."""
+Deliver only this batch. Reserve the ending for its assigned slot.
+cast_bindings is the authoritative cast table. Name performers exactly as it
+does (role label and original name); never translate, swap or reassign them."""
 
 # Distilled from validated BANANAMV renders (Dangerous Contract, Little Boxing
 # King, Max Power, Banana Sect Abbot). Craft guidance, not an acceptance gate.
@@ -382,6 +385,74 @@ def _beat_keys(beat, req, count):
     return keys
 
 
+_ROLE = re.compile(r'\bS\d+\b', re.I)
+_PICTURE_REF = re.compile(r'<Picture \d+>|@圖片\d+|圖片\d+')
+_SHOT_LINE = re.compile(r'\bSHOT\s*\d+\s*[｜|]', re.I)
+_NOTE_SKIP = re.compile(r'^\s*(?:[━─=＝-]{3,}|Audio:|Shot\b|SHOT\b|otherwise\b|\d+(?:\.\d+)?\s*[–-]\s*\d)', re.I)
+
+
+def cast_names(author_setup):
+    """{role: [names]} from authored binding lines such as <Picture 1>＝西索＝S1."""
+    names = {}
+    for line in str(author_setup or '').splitlines():
+        if '＝' not in line and '=' not in line:
+            continue
+        parts = [part.strip(' \t。．.，,；;：:') for part in re.split(r'[＝=]', line)]
+        roles = [part.upper() for part in parts if re.fullmatch(r'S\d+', part, re.I)]
+        if len(roles) != 1 or not any(_PICTURE_REF.search(part) for part in parts):
+            continue
+        for part in parts:
+            if part and not re.fullmatch(r'S\d+', part, re.I) and not _PICTURE_REF.fullmatch(part) \
+                    and len(part) <= 24 and not re.search(r'\s{2,}|[，,。]', part):
+                names.setdefault(roles[0], []).append(part)
+    return names
+
+
+def cast_bindings(author_setup):
+    """Python-owned cast table sent to every 35B call; never written by the model."""
+    rows = []
+    for line in str(author_setup or '').splitlines():
+        parts = [part.strip(' \t。．.，,；;：:') for part in re.split(r'[＝=]', line)]
+        if len(parts) >= 2 and any(_PICTURE_REF.search(part) for part in parts) and any(
+                re.fullmatch(r'S\d+', part, re.I) for part in parts):
+            rows.append(' = '.join(part for part in parts if part))
+    return rows
+
+
+def fix_cast_labels(text, names):
+    """Correct 'name (S2)' / 'S2 (name)' when the authored table binds name to another role."""
+    for role, aliases in names.items():
+        for name in aliases:
+            escaped = re.escape(name)
+            text = re.sub(escaped + r'(\s*[（(]\s*)S\d+(\s*[）)])', lambda m: name + m.group(1) + role + m.group(2), text)
+            text = re.sub(r'S\d+(\s*[（(]\s*)' + escaped + r'(\s*[）)])', lambda m: role + m.group(1) + name + m.group(2), text)
+    return text
+
+
+def authored_beats(task):
+    """When every window already carries a SHOT-level script, use it as the outline.
+
+    Summarizing a finished script only loses detail and risks swapping cast,
+    so these commissions skip the 35B outline call entirely.
+    """
+    beats = []
+    for window in task['clip_windows']:
+        notes = window.get('source_notes') or []
+        lines = [line for chapter in notes for line in chapter.get('actions', [])]
+        if not notes or not any(_SHOT_LINE.search(line) for line in lines):
+            return None
+        head = []
+        for chapter in notes:
+            head.append(chapter.get('title', ''))
+            for line in chapter.get('actions', []):
+                if _SHOT_LINE.search(line):
+                    break
+                if line.strip() and not _NOTE_SKIP.match(line):
+                    head.append(line.strip())
+        beats.append('；'.join(filter(None, head))[:400])
+    return beats
+
+
 def _shot_window(req, segment, window, ending):
     """Project authored windows onto the same clock as music cues and shot starts."""
     start = window['start']
@@ -455,11 +526,19 @@ def _batch_shots(cfg, req, segments, originals, work, rewrite, task, fingerprint
 
     if progress:
         progress(len(accepted), len(segments), bool(state['beats']))
+    names = cast_names(task['author_setup'])
+    bindings = cast_bindings(task['author_setup'])
+    if not state['beats'] and (authored := authored_beats(task)):
+        state['beats'] = authored
+        state['beat_keys'] = [{} for _ in authored]
+        state['setup'] = task['author_setup']
+        state['outline_source'] = 'authored_shots'
+        save()
     if not state['beats']:
         from banana_mv.director_examples import reference_index
         outline = direct(OUTLINE_SYSTEM + '\nSupported activities: ' + ', '.join(MODES)
                          + '\nREFERENCE INDEX (activity: keys):\n' + reference_index(),
-                         _outline_task(task), 'outline')
+                         {**_outline_task(task), 'cast_bindings': bindings}, 'outline')
         beats = outline.get('beats')
         if not isinstance(beats, list) or len(beats) != len(segments):
             raise SceneStateError(f'全曲大綱須完整填寫 {len(segments)} 個段落槽。')
@@ -471,8 +550,16 @@ def _batch_shots(cfg, req, segments, originals, work, rewrite, task, fingerprint
         for role, picture in role_pictures(setup).items():
             if role in authored_roles and authored_roles[role] != picture:
                 raise SceneStateError(f'全曲大綱改動了共同設定的 {role} 圖片綁定。')
-        state['beats'] = [_visual(beat.get('event'), 'event', req, count) for beat in beats]
+        # Authored cast bindings are Python-owned: the outline may not restate or
+        # redefine who is S1/S2, so its setup is dropped when the author bound roles.
+        if authored_roles or bindings:
+            setup = ''
+        state['beats'] = [fix_cast_labels(_visual(beat.get('event'), 'event', req, count), names)
+                          for beat in beats]
         state['beat_keys'] = [_beat_keys(beat, req, count) for beat in beats]
+        for keys in state['beat_keys']:
+            if keys.get('cast'):
+                keys['cast'] = fix_cast_labels(keys['cast'], names)
         state['setup'] = '\n\n'.join(filter(None, (task['author_setup'], setup)))
         save()
 
@@ -481,6 +568,7 @@ def _batch_shots(cfg, req, segments, originals, work, rewrite, task, fingerprint
         stop = min(start + BATCH_SIZE, len(segments))
         local_task = {
             'shared_setup': state['setup'],
+            'cast_bindings': bindings,
             'whole_song_outline': state['beats'],
             'style': task['style'],
             'intensity': task['intensity'],
@@ -515,6 +603,10 @@ def _batch_shots(cfg, req, segments, originals, work, rewrite, task, fingerprint
                 seg = segments[number - 1]
                 seconds = task['clip_windows'][number - 1]['duration']
                 local = _shot_rows(clip.get('shots'), req, count, seconds, f'第 {number} 槽')
+                for shot in local:
+                    for key in ('visual', 'bindings', 'continuation'):
+                        if isinstance(shot.get(key), str):
+                            shot[key] = fix_cast_labels(shot[key], names)
                 handoff = _visual(clip.get('handoff'), 'handoff', req, count)
                 if len(handoff) > 1000:
                     raise SceneStateError(f'第 {number} 槽的交接摘要超過 1000 字元。')
