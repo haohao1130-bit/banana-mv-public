@@ -102,8 +102,10 @@ class WholeSongTests(TestCase):
                             'scene': '黑色伸展台，紅色側光', 'cast': '<Picture 1>、<Picture 2>',
                             'formation': '<Picture 1> left, <Picture 2> right, facing camera'}
                            if i == 0 else {'activity': 'moonwalking'} if i == 1 else {})}
-                       for i in range(9)]},
-            *({'clips': clips[i:i+3]} for i in range(0, 9, 3)),
+                       for i in range(9)],
+             'notebook': '第一人稱迎擊留到第 8 段；甩外套母題在第 9 段回收。'},
+            *({'clips': clips[i:i+3], 'notebook': f'batch {i // 3 + 1} used handheld wides.'}
+              for i in range(0, 9, 3)),
         ]
         analysis = {'pulse': None}
         evidence = {'transient_candidates_s': [1.25], 'relative_energy': 'high',
@@ -165,6 +167,15 @@ class WholeSongTests(TestCase):
         self.assertIn('finished English H3 camera prose', system)
         self.assertEqual([window['index'] for window in batch['clip_windows']], [7, 8, 9])
         self.assertEqual(batch['incoming_handoff'], 'Position after slot 6.')
+        # The 35B keeps its own notes; Python adds a factual camera ledger.
+        self.assertEqual(batch['director_notebook'], [
+            'outline: 第一人稱迎擊留到第 8 段；甩外套母題在第 9 段回收。',
+            'slots 1-3: batch 1 used handheld wides.', 'slots 4-6: batch 2 used handheld wides.'])
+        self.assertEqual(batch['camera_ledger']['shots_so_far'], 6)
+        self.assertEqual(batch['camera_ledger']['counts']['handheld'], 6)
+        self.assertIn('handheld', batch['camera_ledger']['overused'])
+        self.assertIn('pov', batch['camera_ledger']['unused'])
+        self.assertIn('director_notebook is your own memory', system)
         self.assertEqual(batch['clip_windows'][-1]['srt'][0]['clip_start'], 0.25)
         self.assertEqual(batch['clip_windows'][-1]['predicted_downbeats_s'], [0])
         self.assertAlmostEqual(batch['clip_windows'][-2]['ending']['settle_by'],
