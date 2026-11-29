@@ -1001,8 +1001,28 @@ def promote_draft(source_id,steps=8):
     return start(req)
 
 
+def route_director(req):
+    """Thinking on runs the 35B director; thinking off runs the 9B direct path.
+
+    New tasks only. A 35B request without thinking, or with 35B unavailable,
+    becomes 9B; req['director_route'] records why for the issue log and UI.
+    """
+    if (req.get('director_engine') != '35b' or req.get('prompt_source_job')
+            or not req.get('rewrite', True) or req.get('direct_script')):
+        return req  # manual scripts and draft upgrades keep their own path
+    if not req.get('rewriter_thinking'):
+        req['director_engine'] = '9b'; req['director_route'] = 'thinking_off_9b'
+        return req
+    try:
+        from banana_mv import director35
+        director35.preflight()
+    except (ValueError, OSError, AttributeError) as error:
+        req['director_engine'] = '9b'; req['director_route'] = f'35b_unavailable_9b: {error}'
+    return req
+
+
 def start(req):
-    req = dict(req)
+    req = route_director(dict(req))
     full_director = req.get('whole_song_director', False)
     if not isinstance(full_director, bool):
         raise ValueError('全曲導演設定必須為布林值。')
