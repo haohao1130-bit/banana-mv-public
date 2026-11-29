@@ -44,7 +44,7 @@
     },
     {
       "path": "banana_mv/core.py",
-      "sha256": "d1944a10f92fbb89672dd26f2b3e7d93e672c163831eaec0047cca7732eb86a0"
+      "sha256": "d680642be60726b58be362c0a79bee0a9dd80fc353b94c627bc357d41fbb74e4"
     },
     {
       "path": "banana_mv/direction_contract.py",
@@ -52,7 +52,7 @@
     },
     {
       "path": "banana_mv/director.py",
-      "sha256": "397497e785d82621c3ebfaa4a19f8554032e2072749b43376d0783068f231b44"
+      "sha256": "512cdd5fa12dc0642693fa8376030bb8aa332d52e4e51697142c7983e2523304"
     },
     {
       "path": "banana_mv/face_refine.py",
@@ -68,7 +68,7 @@
     },
     {
       "path": "banana_mv/live_progress.py",
-      "sha256": "ca2658da303612e2a024620fb2eba38c945c48ce3252ea17d63dc113e9e838ae"
+      "sha256": "edb24a451a3c2820118f141514f0c92310aabeaaab245079d1557b8432e25f21"
     },
     {
       "path": "banana_mv/lyrics_reference.py",
@@ -100,11 +100,11 @@
     },
     {
       "path": "banana_mv/prompt_quality.py",
-      "sha256": "e3b8c91531b3a6b243412973f88190b615334252c10d7ca0f7430b87e3906170"
+      "sha256": "cc991d689e8d864a194c71ff7cb23d3359b8cd19ecb70db0b1811b35aca4a939"
     },
     {
       "path": "banana_mv/python_slots.py",
-      "sha256": "ce26795bbd2e7a8b48896529ccb5730e7116747001dbbbd985e9a4bee0972991"
+      "sha256": "f51d0be2c27861ce81779762fcaec64e1410e042036de6b47d18823208347a63"
     },
     {
       "path": "banana_mv/scene_state.py",
@@ -112,15 +112,15 @@
     },
     {
       "path": "banana_mv/server.py",
-      "sha256": "b7910d74c8eb2d203235e0632af399066cbc022f7043b64101303e0de83fbd84"
+      "sha256": "be110f6b75addf817b6ffd1d7f71359a958bf9564b68edd239136fa3e7dd666e"
     },
     {
       "path": "banana_mv/services.py",
-      "sha256": "3896edbcb358fff3d53dd3b85d8aee72badfa79013e7bc62225f4a508e2325ac"
+      "sha256": "2791ab1cd21c380129b95127be8dcf02b7328263b2d1a501f4d6f6b5b85acc19"
     },
     {
       "path": "banana_mv/shoot_plan.py",
-      "sha256": "8dedd0f9bcde54de25ce0148e2c87d7c8ef9c16108347b6629453b4c320071e1"
+      "sha256": "d92be0d5ef86ade07fdc2733048ad98e9d45b180a232068c57dc2a41bdfb8660"
     },
     {
       "path": "banana_mv/song_context.py",
@@ -136,7 +136,7 @@
     },
     {
       "path": "banana_mv/takes.py",
-      "sha256": "d86ee01d9fd1bfea6e3b8ce4a4ebb15f155f8bb06cf4c958173657d8ad809ee2"
+      "sha256": "ae0ac967ad91ba4460057aee42ed114839e34de0f7cd6a5b98992b8319bb33b4"
     },
     {
       "path": "banana_mv/timed_slots.py",
@@ -144,15 +144,15 @@
     },
     {
       "path": "banana_mv/web/clip_review.js",
-      "sha256": "6eadc250bcc1c5b7e3ec0f408f4a16c88a52386fdaaccaade39d90e2762d68ae"
+      "sha256": "bfdc86aeca43e4496b790218b09dc7b5b10263fbd299a4e7bbe52503efa4df5e"
     },
     {
       "path": "banana_mv/web/index.html",
-      "sha256": "3a0bd48e387832e496fa3fb656bec043a011b148138e287eccbed1371b90e857"
+      "sha256": "f8b8f01a50dbe03ab8c277324f2d9b725b63281be5ea8823b33fe9f02ce2ac18"
     },
     {
       "path": "banana_mv/whole_song.py",
-      "sha256": "f96373fbd33807a4385d9ec65a605736b2b704c032afeda0a1daae2b193a9cc2"
+      "sha256": "81adb48580f5bce186d733817d164f20895a7438446b5d39316e3ca804bf13a4"
     },
     {
       "path": "docs/clip_review.md",
@@ -176,7 +176,7 @@
     },
     {
       "path": "tests/check_ui.cjs",
-      "sha256": "266712430f8957cc14cc5e0f6b1366199f71c95a0f3c1271ad3c2acabdf11278"
+      "sha256": "d95576d4d74db6edfdede6e840f665d3dad29cdf0f7b80780490a8b3c9a5f808"
     },
     {
       "path": "tests/fixtures/four_legs_act02_prompt.txt",
@@ -292,7 +292,7 @@
     },
     {
       "path": "tests/test_server.py",
-      "sha256": "76176300f4cfd202cda7355f70f416434d0a5c97366b95d8b6a4bac0ed487f68"
+      "sha256": "e7cb64566c512b808b839e9005f3f895d0a19cc87f742ef4e796026bc7dfbfb2"
     },
     {
       "path": "tests/test_services.py",
@@ -324,7 +324,7 @@
     },
     {
       "path": "tests/test_whole_song.py",
-      "sha256": "0ec9aad535c52c0f1119bb0547eab4b4c2e2b79fae48db2b5eec93d04b9cae26"
+      "sha256": "6d0961586ee14c8f2018c170e8a85e6281a0b30c83e403c3e859bc6187f53428"
     },
     {
       "path": "tools/build_notebook.py",

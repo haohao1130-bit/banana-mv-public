@@ -225,6 +225,9 @@ def graph_options(req, seconds, segment=None, *, edited_prompt=False):
     repair_sparse_final = req.get('anti_jelly_sparse_final', False)
     if not isinstance(repair_sparse_final, bool):
         raise ValueError('anti_jelly_sparse_final 必須為布林值。')
+    repair_scale = req.get('anti_jelly_spatial_scale', 1.0)
+    if isinstance(repair_scale, bool) or repair_scale not in (1.0, 1.5):
+        raise ValueError('anti_jelly_spatial_scale 只能是 1.0 或 1.5。')
     if repair:
         anti_jelly.validate_request(req, local5070=backend.PORT == 8193)
     h3_nvfp4 = req.get('h3_nvfp4', False)
@@ -257,7 +260,8 @@ def graph_options(req, seconds, segment=None, *, edited_prompt=False):
             **({'action_loras': loras} if loras is not None else {}),
             **({'anti_jelly': True,
                 **({'anti_jelly_sparse': True} if repair_sparse else {}),
-                **({'anti_jelly_sparse_final': True} if repair_sparse and repair_sparse_final else {})} if repair else {}),
+                **({'anti_jelly_sparse_final': True} if repair_sparse and repair_sparse_final else {}),
+                **({'anti_jelly_spatial_scale': float(repair_scale)} if repair_scale != 1.0 else {})} if repair else {}),
             **native}
 
 
