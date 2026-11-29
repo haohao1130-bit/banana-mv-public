@@ -1302,6 +1302,61 @@ def project_inputs(job, cfg):
     return originals,song,drive
 
 
+def rebind_project(job_id):
+    """Reusable asset ids for a saved project's images and audio.
+
+    Reopening a project fills the studio with them, so a new task can start
+    from the same materials without re-uploading. An original upload is reused
+    when it is still in the library; otherwise the project's own sources copy
+    is registered again. Items that cannot be recovered come back as None.
+    """
+    job = read_state(job_id); req = job['request']; work = job_dir(job_id)
+    source = job.get('sources') or {}
+    cfg = backend.load_config(); inp = Path(cfg['comfy_input_dir'])
+
+    def reuse(asset_id, saved, name):
+        if asset_id:
+            try:
+                row = backend.asset(asset_id)
+                stored = backend.LIBRARY/row['file']
+                if stored.is_file():
+                    target = inp/row['comfy_name']
+                    if not target.is_file():
+                        inp.mkdir(parents=True, exist_ok=True); shutil.copyfile(stored, target)
+                    return {'id': row['id'], 'name': row.get('name') or name}
+            except (ValueError, KeyError, OSError):
+                pass
+        if not saved:
+            return None
+        try:
+            path = backend.safe_child(work, saved)
+        except ValueError:
+            return None
+        if not path.is_file() or not GPU_LOCK.acquire(blocking=False):
+            return None
+        try:
+            row = backend.add_asset(cfg, name + path.suffix.lower(), path.read_bytes())
+            return {'id': row['id'], 'name': row['name']}
+        except (ValueError, OSError):
+            return None
+        finally:
+            GPU_LOCK.release()
+
+    title = job.get('title') or job_id
+    ids = req.get('image_ids') or ([req['image_id']] if req.get('image_id') else [])
+    saved_images = source.get('images') or []
+    count = max(len(ids), len(saved_images))
+    images = [reuse(ids[i] if i < len(ids) else None,
+                    saved_images[i] if i < len(saved_images) else None,
+                    f'{title}_圖片{i + 1}') for i in range(count)]
+    song = source.get('song')
+    drive = source.get('drive')
+    return {'images': images,
+            'song': reuse(req.get('song_id'), song, f'{title}_原歌曲'),
+            'vocal': reuse(req.get('vocal_id'), drive if drive and drive != song else None, f'{title}_人聲'),
+            'effects': reuse(req.get('effects_id'), source.get('effects'), f'{title}_音效')}
+
+
 def projects():
     rows=[]
     for path in RUNS.glob('*/status.json'):
@@ -1516,6 +1571,11 @@ class Handler(WebHandler):
                     path=backend.safe_child(backend.LIBRARY,backend.asset(ids[index])['file'])
                 return self.send_file(path)
             except (ValueError,KeyError,IndexError) as e:
+                return self.send_json({'error':str(e)},400)
+        if url.path=='/api/mv/rebind':
+            try:
+                return self.send_json(rebind_project(dict(urllib.parse.parse_qsl(url.query))['id']))
+            except (ValueError,KeyError,OSError) as e:
                 return self.send_json({'error':str(e)},400)
         if url.path=='/api/mv/projects':
             return self.send_json(projects())
