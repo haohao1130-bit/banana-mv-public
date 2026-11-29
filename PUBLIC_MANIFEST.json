@@ -112,7 +112,7 @@
     },
     {
       "path": "banana_mv/server.py",
-      "sha256": "be110f6b75addf817b6ffd1d7f71359a958bf9564b68edd239136fa3e7dd666e"
+      "sha256": "50ad5cbe53bff2496543e924d8beef7464f8a2c1e74ae321aaad5bbef8db100e"
     },
     {
       "path": "banana_mv/services.py",
@@ -148,7 +148,7 @@
     },
     {
       "path": "banana_mv/web/index.html",
-      "sha256": "4588f4799c24d6295b71e9f38f7b38dbe228e85c293cda1bf3b13faf8b56d29c"
+      "sha256": "bad370820f8607c4e8230e5b07889b9408d204bb8a5befe70eb008887acc8160"
     },
     {
       "path": "banana_mv/whole_song.py",
@@ -176,7 +176,7 @@
     },
     {
       "path": "tests/check_ui.cjs",
-      "sha256": "d95576d4d74db6edfdede6e840f665d3dad29cdf0f7b80780490a8b3c9a5f808"
+      "sha256": "afdec5142d3497dd4ec9d2ed4d2d96f1370679f8b0778e59167c7b8f185bda47"
     },
     {
       "path": "tests/fixtures/four_legs_act02_prompt.txt",
@@ -320,7 +320,7 @@
     },
     {
       "path": "tests/test_unified_direction.py",
-      "sha256": "779d209f4da73346731fd0a669dccdb287a4b21b3354ad5dabc8f4a55ab3d011"
+      "sha256": "b7bac33d34317d5af1f46a3ffc84c8aa76896659f0e0aa2c6d00292d385af65c"
     },
     {
       "path": "tests/test_whole_song.py",

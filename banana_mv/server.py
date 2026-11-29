@@ -232,7 +232,7 @@ def graph_options(req, seconds, segment=None, *, edited_prompt=False):
         anti_jelly.validate_request(req, local5070=backend.PORT == 8193)
     h3_nvfp4 = req.get('h3_nvfp4', False)
     h3_ref2va_turbo = req.get('h3_ref2va_turbo', False)
-    steps = req.get('sampling_steps', 8)
+    steps = req.get('sampling_steps', 10)
     if h3_ref2va_turbo and (not h3_nvfp4 or steps != 8):
         raise ValueError('Ref2VA Turbo 須搭配 NVFP4 並使用 8 步。')
     allowed_steps = (4, 6, 8, 10) if h3_nvfp4 else (4, 6, 8, 10, 12)
@@ -1065,7 +1065,7 @@ def start(req):
     if not isinstance(req.get('lean_commission', True), bool):
         raise ValueError('精簡通告單必須為勾選值。')
     req=dict(req,lean_commission=req.get('lean_commission', True),
-             sampling_steps=req.get('sampling_steps',8),audio_analysis=req.get('audio_analysis', True),
+             sampling_steps=req.get('sampling_steps',10),audio_analysis=req.get('audio_analysis', True),
              director_version=2,optimizer_version=1,story_plan=req.get('story_plan', True),
              director_schema=whole_song.VERSION if full_director else (
                  whole_song.DIRECT_SCRIPT if req.get('direct_script') is True else 6),

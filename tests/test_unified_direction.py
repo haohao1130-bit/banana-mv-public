@@ -292,7 +292,7 @@ class UnifiedWorkerTests(unittest.TestCase):
                 self.assertEqual(sum(s.startswith('Plan the supplied MV once') for s in calls),1)
                 self.assertEqual(len(calls),4) # one whole-song plan, three plain writers
                 self.assertEqual(graphs[0]['10']['inputs']['noise_seed'],42)
-                self.assertEqual(graphs[-1]['12']['inputs']['steps'],8)
+                self.assertEqual(graphs[-1]['12']['inputs']['steps'],10)
                 self.assertEqual('first_frame' in graphs[-1]['7']['inputs'],mode=='chain')
                 self.assertFalse(lock.locked())
 
