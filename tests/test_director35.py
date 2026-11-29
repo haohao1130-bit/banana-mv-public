@@ -87,9 +87,12 @@ class Director35Tests(unittest.TestCase):
             self.assertEqual(metrics['finish_reason'],'length')
             self.assertEqual((path/'attempt1_formal.txt').read_text(encoding='utf-8'),'partial draft')
             self.assertEqual(requests[0]['reasoning_budget_tokens'],12288)
+            self.assertIn('out of thinking budget',requests[0]['reasoning_budget_message'])
+            self.assertTrue(requests[0]['cache_prompt'])
             with self.assertRaisesRegex(RuntimeError,'未完整交稿'):
                 director35.stream_call(lab,[],opts,path,1,{})
             self.assertEqual(requests[1]['reasoning_budget_tokens'],0)
+            self.assertNotIn('reasoning_budget_message',requests[1])
             self.assertFalse(requests[1]['chat_template_kwargs']['enable_thinking'])
 
     def test_dashboard_uses_actual_stream_counters(self):

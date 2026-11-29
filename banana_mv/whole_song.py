@@ -687,19 +687,21 @@ def _batch_shots(cfg, req, segments, originals, work, rewrite, task, fingerprint
     while len(accepted) < len(segments):
         start = len(accepted)
         stop = min(start + BATCH_SIZE, len(segments))
+        # Fields identical for every batch come first so llama.cpp's prompt cache
+        # can reuse them; per-batch memory and windows come last.
         local_task = {
             'shared_setup': state['setup'],
             'cast_bindings': bindings,
-            'director_notebook': notebook_view(state),
-            'camera_ledger': camera_ledger(accepted),
             'whole_song_outline': state['beats'],
             'style': task['style'],
             'intensity': task['intensity'],
             'editing': task['editing'],
+            'predicted_bpm': task['music']['predicted_bpm'],
+            'director_notebook': notebook_view(state),
+            'camera_ledger': camera_ledger(accepted),
             'incoming_handoff': accepted[-1]['handoff'] if accepted else '',
             'clip_windows': [_shot_window(req, seg, window, task['ending']) for window, seg in
                              zip(task['clip_windows'][start:stop], segments[start:stop])],
-            'predicted_bpm': task['music']['predicted_bpm'],
         }
         for offset, window in enumerate(local_task['clip_windows']):
             keys = state['beat_keys'][start + offset] if start + offset < len(state['beat_keys']) else {}

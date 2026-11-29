@@ -236,6 +236,12 @@ def messages(system, parts):
         content = '\n'.join(x['text'] for x in content)
     return [{'role':'system','content':system},{'role':'user','content':content}]
 
+# Injected by llama.cpp when the thinking budget runs out, so 35B closes its own
+# reasoning and writes the answer in the same request instead of being cut off.
+BUDGET_MESSAGE = ('\n\nI am out of thinking budget. I will stop analysing now '
+                  'and write the complete final answer in the requested format.\n')
+
+
 def stream_call(lab, msg, o, run, attempt, sampling):
     """Keep the original caller's sampling/repair settings, save raw SSE and formal output."""
     from urllib.request import Request
@@ -255,8 +261,13 @@ def stream_call(lab, msg, o, run, attempt, sampling):
     payload={'model':'banana35b','messages':msg,'stream':True,'stream_options':{'include_usage':True},'timings_per_token':True,'return_progress':True,
              'max_tokens':o['max_tokens'],'temperature':float(sampling.get('temperature',.7)),
              'top_p':float(sampling.get('top_p',.8)),'top_k':int(sampling.get('top_k',20)),
-             'seed':o['seed'],'chat_template_kwargs':kwargs,'cache_prompt':False,
+             'seed':o['seed'],'chat_template_kwargs':kwargs,
+             # Reuse the shared prefix (system rules, setup, outline) across batches
+             # and retries; only the changed tail is prefilled again.
+             'cache_prompt':True,
              'reasoning_budget_tokens':reasoning_budget}
+    if reasoning_budget > 0:
+        payload['reasoning_budget_message'] = BUDGET_MESSAGE
     if 'presence_penalty' in sampling:payload['presence_penalty']=float(sampling['presence_penalty'])
     started=time.monotonic();first=None;out='';reason='';metrics={};finish=None;done=False
     request=Request(lab.BASE+'/v1/chat/completions',data=json.dumps(payload,ensure_ascii=False).encode(),headers={'Content-Type':'application/json'})
