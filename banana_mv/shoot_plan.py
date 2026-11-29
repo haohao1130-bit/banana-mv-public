@@ -682,11 +682,16 @@ def write_shoot_prompt(cfg,req,segment,originals,tail,rewrite,progress=None):
     # final H3 sections. 9B owns the number and timing of CAMERA cuts. Never
     # convert an SRT handoff into a compulsory new shot.
     # All other legacy and unscripted routes stay unchanged.
-    if (req.get('director_schema') == 6 and len(originals) == 2
-            and {'S1', 'S2'} <= set(pictures)
+    # Any number of SRT singers and any number of extra pictures (non-singing
+    # cast, locations): every tagged role must be bound to a picture.
+    # Lean commissions keep their own END_STATE route except for the original duet.
+    bound_singers = {role for role in pictures if re.fullmatch(r'S\d+', role)}
+    legacy_duet = len(originals) == 2 and {'S1', 'S2'} <= bound_singers
+    if (req.get('director_schema') == 6 and bound_singers
+            and (legacy_duet or not req.get('lean_commission'))
             and req.get('srt_cues')
             and any(SUBJECT_VOCAL_PREFIX.match(c.get('text','')) for c in req['srt_cues'])
-            and all(set(cue.get('subjects', ())) <= {'S1', 'S2'} for cue in vocals)):
+            and all(set(cue.get('subjects', ())) <= bound_singers for cue in vocals)):
         refs = ([tail] if tail else []) + list(originals)
         segment['director_mode'] = row['mode']
         direction_policy = '\n\n'.join((
@@ -702,7 +707,8 @@ def write_shoot_prompt(cfg,req,segment,originals,tail,rewrite,progress=None):
         native = write_director_shoot_prompt(
             cfg, req, segment, event, fixed_setup, pictures, wardrobe, refs,
             _pictures(refs), rewrite, progress, direction_policy=direction_policy,
-            body_form=body_form, shoot_event=shoot_event, ending=context['ending'])
+            body_form=body_form, shoot_event=shoot_event, ending=context['ending'],
+            tail=bool(tail))
         native, removed = clean_lyric_output(
             native, dict(req, lyrics_reference_version=2))
         segment['lyric_reference_cleanup'] = {'removed_spans': removed}

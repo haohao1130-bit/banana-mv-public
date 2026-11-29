@@ -17,6 +17,7 @@ from banana_mv.locked_shoot import (
     SHOT, VOCAL_ACTION, PROPS, _active_scene, _cfg, _errors, _extract,
     _native, _native_output_template, _quiet_verb, _repair_vocals,
     _vocal_role, _pronoun_roles, singer_rows, clip_screen_cast_rule,
+    extra_cast, role_name, role_number, singer_roles,
 )
 
 DIRECTOR_SYSTEM = (
@@ -224,10 +225,10 @@ def parse_director_shots(raw, seconds, cues, scene_schedule=(), clip_start=None)
         allowed = sorted({
             role for cue in cues
             if float(cue['clip_start']) < end and float(cue['clip_end']) > start
-            for role in cue.get('subjects', ()) if role in ('S1', 'S2')
-        })
+            for role in cue.get('subjects', ()) if re.fullmatch(r'S\d+', role)
+        }, key=role_number)
         duet = any(
-            set(cue.get('subjects', ())) == {'S1', 'S2'}
+            len(set(cue.get('subjects', ()))) > 1
             and float(cue['clip_start']) < end and float(cue['clip_end']) > start
             for cue in cues
         )
@@ -292,15 +293,19 @@ def _free_commission(req, segment, event, pictures, wardrobe, cues,
     lines += [
         '=== 1. CURRENT CLIP FACTS — VOCALS / CAST / CONTINUITY ===',
         f'CLIP DURATION: {duration:.3f}s (ALL times local).',
-        'Singer S1 = <Subject 1>, identity picture ' + pictures['S1'] + '.',
-        'Singer S2 = <Subject 2>, identity picture ' + pictures['S2'] + '.',
+        *(f'Singer {role} = {pictures[role]} = <Subject {role_number(role)}>{role_name(fixed, role)}.'
+          for role in singer_roles(pictures)),
+        *(f'Non-singing cast or location <Subject {n}> = {name}, picture {ref}; '
+          'on screen only where the current event places it.'
+          for n, name, ref in extra_cast(fixed, pictures, continuity)),
         'CURRENT WARDROBE / PICTURE CONTINUITY:',
     ]
     cast_rule = clip_screen_cast_rule(event)
     if cast_rule:
         lines.extend(('=== CURRENT ON-SCREEN CAST: PYTHON FILMING AUTHORITY ===',
                       cast_rule))
-    for role, number in (('S1', 1), ('S2', 2)):
+    for role in singer_roles(pictures):
+        number = role_number(role)
         if role in wardrobe:
             lines.append(
                 f'<Subject {number}> ({role}): face and hair from '
@@ -311,7 +316,8 @@ def _free_commission(req, segment, event, pictures, wardrobe, cues,
                 f'<Subject {number}> ({role}): face and hair from '
                 f'{pictures[role]}; preserve the actual CURRENT outfit '
                 'in the opening frame/current event; do not reset it.')
-    for role, number in (('S1', 1), ('S2', 2)):
+    for role in singer_roles(pictures):
+        number = role_number(role)
         if role in body_form:
             lines.append(
                 f'<Subject {number}> ({role}) BODY FORM / ANATOMY '
@@ -408,8 +414,8 @@ def _free_commission(req, segment, event, pictures, wardrobe, cues,
 
 def write_director_shoot_prompt(cfg, req, segment, event, fixed, pictures,
                                 wardrobe, refs, images, rewrite, progress=None, direction_policy='',
-                                body_form=None, shoot_event=None, ending=None):
-    """Actual 5070 two-singer path: independent SRT windows + 9B camera."""
+                                body_form=None, shoot_event=None, ending=None, tail=None):
+    """5070 SRT singer path (any number of singers): independent SRT windows + 9B camera."""
     body_form = body_form if body_form is not None else declared_body_forms(fixed)
     if body_form:
         segment['body_form'] = dict(body_form)
@@ -420,9 +426,12 @@ def write_director_shoot_prompt(cfg, req, segment, event, fixed, pictures,
     else:
         segment.pop('scene_wardrobe_schedule', None)
     creative35 = cfg.get('director35') is not None
+    # Whether <Picture 1> is the previous clip's frame. Older callers had exactly
+    # two identity pictures, so more refs than two meant a tail frame.
+    continuity = bool(tail) if tail is not None else len(refs) > 2
     task = _free_commission(req, segment, shoot_event if shoot_event is not None else event,
                             pictures, wardrobe, cues,
-                            continuity=len(refs) > 2, scene_schedule=schedule,
+                            continuity=continuity, scene_schedule=schedule,
                             direction_policy=direction_policy, body_form=body_form,
                             fixed=fixed, creative35=creative35, ending=ending)
     calls = 0
@@ -533,5 +542,5 @@ def write_director_shoot_prompt(cfg, req, segment, event, fixed, pictures,
             'vocal_auto_correction_count': len(vocal_fixes),
             'fresh_restarts': restart,
         }
-        return _native(blocks, slots, pictures, wardrobe, len(refs) > 2,
+        return _native(blocks, slots, pictures, wardrobe, continuity,
                        event, len(refs), fixed, schedule, body_form=body_form)
