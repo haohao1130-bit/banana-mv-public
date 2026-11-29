@@ -63,7 +63,8 @@ OUTLINE_SYSTEM = """你是 BANANAMV 的編劇。你只寫「共同設定」與�
    "event":"誰做了什麼具體動作 → 對方怎麼反應 → 造成什麼結果與情緒",
    "end_state":"段尾的站位、朝向、道具，以及服裝或身上的狀態（濕、髒、破損、受傷）",
    "activity":"本段主要活動，限支援清單",
-   "style":"幾個動作或曲風關鍵字，沒有就留空"}]}
+   "style":"幾個動作或曲風關鍵字，沒有就留空"}],
+ "notebook":"給後面導演階段的筆記：母題在哪裡埋、哪裡回收；招牌運鏡或剪接大招（第一人稱迎擊、荷蘭角、子彈時間、甩鏡等）打算放在哪幾段、各幾次（600 字內）"}
 
 共同設定：只寫整首不變的事實——角色外貌與原始服裝（依原圖，不加配件）、體型比例、非人類角色的身體結構與移動方式、多條故事線時各角色所屬場景。author_setup 具權威，不要重複它。使用原始參考圖編號。不寫大綱、未來劇情、結局或導演意圖。
 
@@ -86,7 +87,8 @@ OUTLINE_SYSTEM = """你是 BANANAMV 的編劇。你只寫「共同設定」與�
 參考索引：BANANAMV 有一份實拍驗證過的範例索引，列在 REFERENCE INDEX。不要盲猜拍法：段落的活動或曲風符合某一列時，把該列的關鍵字寫進 style（例如詠春對打寫「wing chun push hands」），Python 會在導演階段調出那份範例。沒有相符的就留空，導演會依通則寫。"""
 
 SLOT_SYSTEM = """Write shots only for the supplied clip_windows. Return one JSON object:
-{"clips":[{"index":<slot index>,"handoff":"concise visible state at the cut out",
+{"notebook":"your own notes for the later batches (under 600 characters)",
+ "clips":[{"index":<slot index>,"handoff":"concise visible state at the cut out",
  "shots":[{"at":0,"mode":"story",
  "picture_bindings":"identity or current appearance unique to this shot",
  "visual":"finished English H3 camera prose"}]}]}
@@ -112,7 +114,14 @@ roles. Do not copy lyrics, recite them, or add subtitles. Untagged time does not
 imply silence. Do not invent heard sounds or new picture references.
 Deliver only this batch. Reserve the ending for its assigned slot.
 cast_bindings is the authoritative cast table. Name performers exactly as it
-does (role label and original name); never translate, swap or reassign them."""
+does (role label and original name); never translate, swap or reassign them.
+director_notebook is your own memory: notes you wrote in the outline and earlier
+batches. camera_ledger is Python's count of the camera devices already filmed,
+with the overused and still unused ones. Plan against both: vary camera moves,
+shot sizes and angles across the song, and keep signature devices (POV attack,
+Dutch angle, bullet time, whip pan) for the moments your notebook reserved.
+In notebook, record what this batch used, motifs planted, payoffs still owed and
+which signature devices remain for later."""
 
 # Distilled from validated BANANAMV renders (Dangerous Contract, Little Boxing
 # King, Max Power, Banana Sect Abbot). Craft guidance, not an acceptance gate.
@@ -391,33 +400,48 @@ _SHOT_LINE = re.compile(r'\bSHOT\s*\d+\s*[｜|]', re.I)
 _NOTE_SKIP = re.compile(r'^\s*(?:[━─=＝-]{3,}|Audio:|Shot\b|SHOT\b|otherwise\b|\d+(?:\.\d+)?\s*[–-]\s*\d)', re.I)
 
 
+_ROLE_HEAD = re.compile(r'\s*(S\d+)(?![\w+])', re.I)
+
+
 def _binding_parts(line):
-    """Split '<Picture 1>＝西索＝S1' style lines; None when the line binds no picture."""
-    if '＝' not in line and '=' not in line:
+    """Split a binding line; None when it binds no picture.
+
+    Accepts '<Picture 1>＝西索＝S1', 'S2 = <Picture 2> = 小語',
+    '<Picture 1> = 蕉大師 = S1，演唱會男主唱…' and 'S1：<Picture 1> 蕉大師'.
+    """
+    if not _PICTURE_REF.search(line):
         return None
-    parts = [part.strip(' \t。．.，,；;：:') for part in re.split(r'[＝=]', line)]
-    if len(parts) < 2 or not any(_PICTURE_REF.search(part) for part in parts):
-        return None
-    return [part for part in parts if part]
+    parts = re.split(r'[＝=]', line)
+    if len(parts) < 2:
+        parts = re.split(r'[：:]', line, maxsplit=1)
+    parts = [part.strip(' \t。．.，,；;') for part in parts]
+    return [part for part in parts if part] if len(parts) >= 2 else None
+
+
+def _role(part):
+    match = _ROLE_HEAD.match(part)
+    return match[1].upper() if match else None
 
 
 def _name(part):
-    """The bare name in a binding part ('蕉彌（拳擊手，不唱歌）' -> '蕉彌'), else None."""
-    head = re.split(r'[（(]', part)[0].strip()
-    if (not head or re.fullmatch(r'S\d+', head, re.I) or _PICTURE_REF.search(head)
-            or len(head) > 24 or re.search(r'[，,。、]|\s{2,}', head)):
+    """The bare name in a binding part ('蕉彌，拳擊手…' / '<Picture 1> 蕉大師' -> name), else None."""
+    if _role(part):
+        return None
+    text = _PICTURE_REF.sub(' ', part).strip(' \t、,，')
+    head = re.split(r'[（(，,。、；;：:]', text)[0].strip()
+    if not head or len(head) > 24 or re.search(r'\s{2,}', head):
         return None
     return head
 
 
 def cast_names(author_setup):
-    """{role: [names]} from authored lines such as <Picture 1>＝西索＝S1 (any number of roles)."""
+    """{role: [names]} from authored binding lines (any number of roles)."""
     names = {}
     for line in str(author_setup or '').splitlines():
         parts = _binding_parts(line)
         if not parts:
             continue
-        roles = [part.upper() for part in parts if re.fullmatch(r'S\d+', part, re.I)]
+        roles = [role for role in map(_role, parts) if role]
         if len(roles) == 1:
             names.setdefault(roles[0], []).extend(name for name in map(_name, parts) if name)
     return names
@@ -484,6 +508,68 @@ def authored_beats(task):
     return beats
 
 
+# Python's factual camera ledger: what the accepted shots actually filmed.
+CAMERA_TAGS = {
+    'push_in': r'push(?:es|ing)?[ -]?in|dolly in|surg(?:e|es|ing) (?:forward|toward)|clos(?:e|es|ing) in|creep(?:s|ing)? in|punch(?:es)? (?:in|toward)',
+    'pull_back': r'pull(?:s|ing)? back|dolly out|retreat|track(?:s|ing)? backward|back(?:s|ing)? away|charg(?:e|es|ing) backward',
+    'truck': r'\btruck|lateral|track(?:s|ing)? (?:alongside|beside|parallel)|slid(?:e|es|ing) sideways|races? (?:laterally|parallel)',
+    'arc': r'\borbit|\barc(?:s|ing)?\b|circl(?:e|es|ing) (?:around|the)|wraps? around|sweeps? around',
+    'crane': r'\bcrane|pedestal|boom(?:s|ing)? (?:up|down)|rises? (?:with|above|toward)|descend',
+    'whip_pan': r'whip|swish',
+    'pan_tilt': r'\bpans?\b|\btilt(?:s|ing)? (?:up|down)',
+    'dutch': r'dutch|canted|tilted horizon|\broll(?:s|ing)? (?:the|its) (?:frame|horizon)|camera rolls|tilts and rolls',
+    'handheld': r'handheld|hand-held|shak(?:e|y|ing)',
+    'static': r'locked[ -]off|static (?:frame|shot|camera)|holds? steady|fixed camera',
+    'extreme_close': r'extreme close|\becu\b|macro',
+    'close': r'(?<!extreme )close-up|(?<!extreme )close up|close two-shot|tight (?:close|shot|insert)',
+    'medium': r'\bmedium\b|mid-shot|waist',
+    'wide': r'\bwide\b|full-body|full body|establishing|long shot',
+    'low_angle': r'low[ -]angle|low \d+mm|ground[ -]level|knee[ -]height|floor[ -](?:level|height)|from below',
+    'high_angle': r'high[ -]angle|overhead|top[ -]down|bird',
+    'pov': r'\bpov\b|first[ -]person|point of view',
+    'over_shoulder': r'over[ -]the[ -]shoulder|\bots\b|behind .{0,20}shoulder',
+    'insert': r'\binsert\b',
+    'speed_ramp': r'slow motion|slow-motion|bullet time|speed ramp|freezes',
+}
+_TAG_PATTERNS = {tag: re.compile(pattern, re.I) for tag, pattern in CAMERA_TAGS.items()}
+_SIGNATURE = ('pov', 'dutch', 'speed_ramp', 'whip_pan')
+
+
+def camera_tags(text):
+    return [tag for tag, pattern in _TAG_PATTERNS.items() if pattern.search(str(text or ''))]
+
+
+def camera_ledger(accepted):
+    """Counts of camera devices across accepted shots; facts for the model, never a gate."""
+    shots = [shot for clip in accepted for shot in clip['shots']]
+    counts = {tag: 0 for tag in CAMERA_TAGS}
+    for shot in shots:
+        for tag in camera_tags(shot.get('visual')):
+            counts[tag] += 1
+    total = len(shots)
+    overused = [tag for tag, n in counts.items() if total >= 6 and n / total > 0.4
+                and tag not in ('close', 'wide', 'low_angle')]
+    return {'shots_so_far': total, 'counts': {tag: n for tag, n in counts.items() if n},
+            'overused': overused, 'unused': [tag for tag, n in counts.items() if not n],
+            'signature_used': {tag: counts[tag] for tag in _SIGNATURE if counts[tag]}}
+
+
+_NOTEBOOK_LIMIT = 600
+_NOTEBOOK_KEEP = 4
+
+
+def _note(value):
+    return re.sub(r'\s+', ' ', value).strip()[:_NOTEBOOK_LIMIT] if isinstance(value, str) else ''
+
+
+def notebook_view(state):
+    """The outline's plan plus the latest batch notes, bounded for the prompt."""
+    entries = state.get('notebook') or []
+    head = [entry for entry in entries if entry['after'] == 'outline']
+    tail = [entry for entry in entries if entry['after'] != 'outline'][-_NOTEBOOK_KEEP:]
+    return [f"{entry['after']}: {entry['text']}" for entry in head + tail]
+
+
 def _shot_window(req, segment, window, ending):
     """Project authored windows onto the same clock as music cues and shot starts."""
     start = window['start']
@@ -530,6 +616,7 @@ def _batch_shots(cfg, req, segments, originals, work, rewrite, task, fingerprint
         state = {'setup': '', 'beats': [], 'beat_keys': [], 'accepted': [], 'last_error': ''}
     # Checkpoints written before outline index keys simply have none.
     state.setdefault('beat_keys', [])
+    state.setdefault('notebook', [])
     accepted = state['accepted']
     pictures = _pictures(originals)
 
@@ -593,6 +680,8 @@ def _batch_shots(cfg, req, segments, originals, work, rewrite, task, fingerprint
             if keys.get('cast'):
                 keys['cast'] = fix_cast_labels(keys['cast'], names, pictures_by_name)
         state['setup'] = '\n\n'.join(filter(None, (task['author_setup'], setup)))
+        if _note(outline.get('notebook')):
+            state['notebook'].append({'after': 'outline', 'text': _note(outline.get('notebook'))})
         save()
 
     while len(accepted) < len(segments):
@@ -601,6 +690,8 @@ def _batch_shots(cfg, req, segments, originals, work, rewrite, task, fingerprint
         local_task = {
             'shared_setup': state['setup'],
             'cast_bindings': bindings,
+            'director_notebook': notebook_view(state),
+            'camera_ledger': camera_ledger(accepted),
             'whole_song_outline': state['beats'],
             'style': task['style'],
             'intensity': task['intensity'],
@@ -648,6 +739,9 @@ def _batch_shots(cfg, req, segments, originals, work, rewrite, task, fingerprint
                                 'fixed_reference_settings': state['setup']}, count, None)
                 accepted.append({'shots': shots, 'handoff': handoff})
                 state['last_error'] = ''
+                save()
+            if _note(delivery.get('notebook')):
+                state['notebook'].append({'after': f'slots {start + 1}-{stop}', 'text': _note(delivery['notebook'])})
                 save()
         except ValueError as error:
             state['last_error'] = str(error)[:1000]

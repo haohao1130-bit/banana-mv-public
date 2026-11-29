@@ -12,8 +12,8 @@ SHOT = re.compile(r'(?im)^\s*\[Shot\s+(\d+)\]\s*')
 STAMP = re.compile(r'^\s*(?:At\s+)?\d\d:\d\d(?:\.\d{1,3})?[,;:]?\s*', re.I)
 # Recognize explicit *positive* singer actions without mistaking spectators.
 VOCAL_ACTION = re.compile(
-    r'(?i)(?<!\w)(?P<actor><Subject\s+[12]>|S[12]|he|she|him|her|both|they|the\s+two)'
-    r'(?!\w)(?:\s*\(S[12]\))?'
+    r'(?i)(?<!\w)(?P<actor><Subject\s+\d+>|S\d+|he|she|him|her|both|they|the\s+two)'
+    r'(?!\w)(?:\s*\(S\d+\))?'
     r'(?P<link>(?:\s+(?:is|are|was|were|has|have|been|begins?|starts?|'
     r'started|continues?|continuing|keeps?|kept|still|visibly|clearly|'
     r'softly|loudly|to|shown|seen|performs?|delivers?)){0,5}\s+)'
@@ -31,8 +31,8 @@ SYSTEM = (
     'Do not alter the supplied shot boundaries, identity or SRT singer authority. '
     'Use natural lip-sync where it fits the scene. SRT tags guide which performer to show. '
     'Never switch performers or invent a duet; silent characters may react. '
-    'Python owns exact singer timing and identity. Use only <Subject 1> and '
-    '<Subject 2> for the two actors; never use <Picture N> in shot prose. '
+    'Python owns exact singer timing and identity. Use only the assigned '
+    '<Subject N> labels for the cast; never use <Picture N> in shot prose. '
     'Keep the assigned shot count and story events. Develop detailed framing, '
     'spatial continuity, light, lens perspective, expressions, body actions, '
     'causal responses and camera movements. No future or previous story events. '
@@ -55,7 +55,7 @@ def clip_screen_cast_rule(event):
     if not visible:
         return ''
     blocked = re.search(r'(?:^|[｜\n])\s*不入鏡[：:]\s*([^｜\n]+)', event)
-    early = re.search(r'(?:^|[｜\n])\s*(S[12]\s*在[^｜\n]*?之前不入鏡)', event)
+    early = re.search(r'(?:^|[｜\n])\s*(S\d+\s*在[^｜\n]*?之前不入鏡)', event)
     rules = ['CURRENT ON-SCREEN CAST (visual permission, not vocal roles): '
              + visible[1].strip() + '.']
     if blocked:
@@ -71,6 +71,51 @@ def clip_screen_cast_rule(event):
     return '\n'.join(rules)
 
 
+def role_number(role):
+    """S3 -> 3. Singer roles keep their own number as <Subject N>."""
+    return int(str(role)[1:])
+
+
+def singer_roles(pictures):
+    """Bound singer roles in numeric order (S1, S2, … Sn)."""
+    return sorted((r for r in pictures if re.fullmatch(r'S\d+', r)), key=role_number)
+
+
+def _subject(role):
+    return f'<Subject {role_number(role)}>'
+
+
+def _together(roles):
+    names=' and '.join(_subject(r) for r in roles)
+    label='+'.join(roles)
+    kind='duet' if len(roles)==2 else 'group'
+    return f'If showing the {kind}, {names} lip-sync together (SRT {label}).'
+
+
+def extra_cast(fixed, pictures, tail=False):
+    """Bound non-singing cast and locations: [(subject_number, name, picture)].
+
+    Numbered after the highest singer so <Subject N> never collides with a role.
+    """
+    from banana_mv.whole_song import cast_pictures
+    used=set(pictures.values())
+    start=max([role_number(r) for r in singer_roles(pictures)] or [0])
+    rows=[]
+    for name,picture in cast_pictures(fixed).items():
+        if picture in used or (tail and picture=='<Picture 1>'):
+            continue
+        used.add(picture)
+        rows.append((start+len(rows)+1,name,picture))
+    return rows
+
+
+def role_name(fixed, role):
+    """The author's name for a role (', named 西索'), or '' when unbound."""
+    from banana_mv.whole_song import cast_names
+    names=cast_names(fixed).get(role)
+    return f', named {names[0]}' if names else ''
+
+
 def singer_rows(a,b,cues):
     """Merge adjacent same-singer SRT cues, not per-subtitle vocal rows."""
     edges={a,b}
@@ -84,12 +129,12 @@ def singer_rows(a,b,cues):
         roles=set()
         for cue in cues:
             if float(cue['clip_start'])<=x+.001 and float(cue['clip_end'])>=y-.001:
-                roles.update(r for r in cue.get('subjects',()) if r in ('S1','S2'))
-        who=tuple(sorted(roles))
+                roles.update(r for r in cue.get('subjects',()) if re.fullmatch(r'S\d+',r))
+        who=tuple(sorted(roles,key=role_number))
         # Two independent SRT rows can overlap for milliseconds. This does
         # NOT turn them into an authored [S1+S2] duet.
-        explicit_duet=any(
-            set(cue.get('subjects',()))=={'S1','S2'}
+        explicit_duet=len(who)>1 and any(
+            set(cue.get('subjects',()))==set(who)
             and float(cue['clip_start'])<=x+.001
             and float(cue['clip_end'])>=y-.001 for cue in cues
         )
@@ -100,15 +145,14 @@ def singer_rows(a,b,cues):
             intervals.append((x,y,key))
     rows=[]
     for x,y,(who,explicit_duet) in intervals:
-        if who==('S1',):
-            v='If showing lip-sync, use <Subject 1> (SRT S1).'
-        elif who==('S2',):
-            v='If showing lip-sync, use <Subject 2> (SRT S2).'
-        elif who==('S1','S2'):
+        if len(who)==1:
+            v=f'If showing lip-sync, use {_subject(who[0])} (SRT {who[0]}).'
+        elif who:
             if explicit_duet:
-                v='If showing the duet, <Subject 1> and <Subject 2> lip-sync together (SRT S1+S2).'
+                v=_together(who)
             else:
-                v=('Independent S1 and S2 source vocals overlap. No authored duet; '
+                kind='duet' if len(who)==2 else 'group'
+                v=(f'Independent {" and ".join(who)} source vocals overlap. No authored {kind}; '
                    'each character follows their own source voice only.')
         else:
             v='No SRT cast hint; follow the scene for natural lip-sync and reactions.'
@@ -175,12 +219,12 @@ def plan_slots(seconds,cues,evidence=None,dynamic=True,scene_cuts=None):
         cuts=[cuts[0]]+sorted(forced+optional[:max(0,6-len(forced))])+[duration]
     return [{'number':i+1,'start':a,'end':b,'rows':singer_rows(a,b,cues),
              'duet_authorized':any(
-                 set(cue.get('subjects',()))=={'S1','S2'}
+                 len(set(cue.get('subjects',())))>1
                  and float(cue['clip_start']) < b
                  and float(cue['clip_end']) > a for cue in cues),
              'allowed_singers':sorted({r for cue in cues
                  if float(cue['clip_start']) < b and float(cue['clip_end']) > a
-                 for r in cue.get('subjects',()) if r in ('S1','S2')})}
+                 for r in cue.get('subjects',()) if re.fullmatch(r'S\d+',r)},key=role_number)}
             for i,(a,b) in enumerate(zip(cuts,cuts[1:]))]
 
 def _extract(raw,slots,only=None):
@@ -222,18 +266,21 @@ def _pronoun_roles(fixed):
             male.append(role)
         if re.search(r'\bfemale\b|\bwoman\b|\bgirl\b|女性|女主|女聲|女主唱',details,re.I):
             female.append(role)
-    roles={}
+    roles={'_all':tuple(singer_roles(bound))}
     if len(male)==1:roles.update(he=male[0],him=male[0])
     if len(female)==1:roles.update(she=female[0],her=female[0])
     return roles
 
 def _vocal_role(actor,pronouns):
     who=actor.lower().strip()
-    m=re.fullmatch(r'<subject\s+([12])>',who)
+    m=re.fullmatch(r'<subject\s+(\d+)>',who)
     if m:return {'S'+m[1]}
-    if who in ('s1','s2'):return {who.upper()}
-    if who in ('both','they','the two'):return {'S1','S2'}
-    return {pronouns[who]} if who in pronouns else set()
+    if re.fullmatch(r's\d+',who):return {who.upper()}
+    if who in ('both','they','the two'):
+        # Plural only maps when exactly two singers exist; never guess a subgroup.
+        cast=pronouns.get('_all') or ('S1','S2')
+        return set(cast) if len(cast)==2 else set()
+    return {pronouns[who]} if who in pronouns and who!='_all' else set()
 
 
 def _quiet_verb(verb):
@@ -260,7 +307,7 @@ def _repair_vocals(blocks,slots,fixed):
             assigned=_vocal_role(match['actor'],pronouns)
             if not assigned:return match[0]
             if assigned <= allowed and not (
-                assigned == {'S1','S2'} and not slot.get('duet_authorized')
+                len(assigned) > 1 and not slot.get('duet_authorized')
             ):return match[0]
             replacement=(match[0][:match.start('verb')-match.start()]
                          +_quiet_verb(match['verb']))
@@ -276,7 +323,7 @@ def _errors(blocks,wardrobe,scene_schedule=None,slots=None):
     for n,body in blocks.items():
         bad=[]
         if re.search(r'<Picture\s+\d+>',body):
-            bad.append('[ERROR][Cast] [Shot '+str(n)+'] use only <Subject 1>/<Subject 2> in acting prose.')
+            bad.append('[ERROR][Cast] [Shot '+str(n)+'] use only <Subject N> labels in acting prose.')
         if bad:
             problems[n]=bad
     return problems
@@ -297,7 +344,8 @@ def _native(blocks,slots,pictures,wardrobe,tail,event,ref_count,fixed='',scene_s
     if scene_schedule:
         scene='the scheduled scenes in order'
     definitions=[];retention=[]
-    for role,n in (('S1',1),('S2',2)):
+    for role in singer_roles(pictures):
+        n=role_number(role)
         ref=pictures[role]
         costume=wardrobe.get(role,'the current outfit in the assigned reference unless this event explicitly changes it')
         if scene_schedule:
@@ -312,11 +360,16 @@ def _native(blocks,slots,pictures,wardrobe,tail,event,ref_count,fixed='',scene_s
                    f'{body_form[role]}. This is the character\'s body structure, '
                    'not clothing or an added prop.' if role in body_form else '')
         definitions.append(f'<Subject {n}> is the adult '+gender+
-                           f'lead {role} from {ref}; identity, face and hair are preserved.'
+                           f'lead {role} from {ref}{role_name(fixed, role)}; identity, face and hair are preserved.'
                            + anatomy + f' CURRENT CLOTHING: {costume}. Location: {scene}.')
         retention.append(f'<Subject {n}>: partially_preserved - identity from {ref};'
                          + (f' preserve BODY FORM: {body_form[role]};' if role in body_form else '')
                          + f' current clothing is {costume}, overriding an obsolete outfit in reference images.')
+    for n,name,ref in extra_cast(fixed,pictures,tail):
+        # Non-singing cast and bound locations: identity from the author's own binding.
+        definitions.append(f'<Subject {n}> is {name} from {ref}; appearance is preserved. '
+                           'Present on screen only where the current event places it.')
+        retention.append(f'<Subject {n}>: fully_preserved - {name} as shown in {ref}.')
     if tail:
         definitions.append('<Picture 1> is the preceding frame only, not a new actor or wardrobe reset.')
     retention.append('<Audio 1>: fully_copy, including the original recorded vocals.')
@@ -329,8 +382,8 @@ def _native(blocks,slots,pictures,wardrobe,tail,event,ref_count,fixed='',scene_s
             # This is a starting condition at the shot cut, not a costume
             # change animation or an invitation for 9B to restage the beach.
             clothes='; '.join(
-                f'<Subject {k}> already wears {scene_row["wardrobe"][role]}'
-                for k,role in ((1,'S1'),(2,'S2')) if role in scene_row['wardrobe'])
+                f'<Subject {role_number(role)}> already wears {scene_row["wardrobe"][role]}'
+                for role in singer_roles(pictures) if role in scene_row['wardrobe'])
             mark+=f"Scene: {scene_row['scene']}. "+(clothes+'. ' if clothes else '')
         film.append(mark+blocks[n])
     output='\n\n'.join((
@@ -358,21 +411,20 @@ def _native_output_template(slots,pictures,wardrobe,body_form=None):
     authored again by Python for the final H3 generation prompt.
     """
     body_form = body_form or {}
+    roles=singer_roles(pictures)
     rows=[
         'subject_definitions:',
-        '<Subject 1> (S1): the same person as '+pictures['S1']+
-        '; present outfit: '+wardrobe.get('S1','current established clothing')+'.',
-        '<Subject 2> (S2): the same person as '+pictures['S2']+
-        '; present outfit: '+wardrobe.get('S2','current established clothing')+'.',
-        *(f'<Subject {n}> BODY FORM (stable anatomy): {body_form[role]}'
-          for role,n in (('S1',1),('S2',2)) if role in body_form),
+        *(f'<Subject {role_number(role)}> ({role}): the same person as {pictures[role]}'
+          f'; present outfit: {wardrobe.get(role,"current established clothing")}.' for role in roles),
+        *(f'<Subject {role_number(role)}> BODY FORM (stable anatomy): {body_form[role]}'
+          for role in roles if role in body_form),
         '',
         'summary:',
         '[reference generation + audio reuse] Film the assigned current clip event.',
         '',
         'retention_analysis:',
-        '<Subject 1>: partially_preserved - preserve facial identity; use current outfit.',
-        '<Subject 2>: partially_preserved - preserve facial identity; use current outfit.',
+        *(f'<Subject {role_number(role)}>: partially_preserved - preserve facial identity; use current outfit.'
+          for role in roles),
         '<Audio 1>: fully_copy - the original song and its vocals stay unchanged.',
         '',
         'detailed_description:',
@@ -406,7 +458,8 @@ def _commission_text(req,segment,event,pictures,wardrobe,slots,continuity=False,
         f'CLIP DURATION: {float(segment["seconds"]):.3f}s (all times clip-local).',
         'CURRENT WARDROBE — use these exact present outfits where assigned:',
     ]
-    for role,number in (('S1',1),('S2',2)):
+    for role in singer_roles(pictures):
+        number=role_number(role)
         ref=pictures[role]
         if role in wardrobe:
             lines.append(
@@ -431,7 +484,7 @@ def _commission_text(req,segment,event,pictures,wardrobe,slots,continuity=False,
         if scene_row:
             lines.append('  SCENE LOCK: '+scene_row['scene']
                          +' — this scene starts here; do not reenact a costume change.')
-            for role in ('S1','S2'):
+            for role in singer_roles(pictures):
                 if role in scene_row['wardrobe']:
                     lines.append('  '+role+' CURRENT OUTFIT: '+scene_row['wardrobe'][role])
         lines.append('  OPTIONAL LIP-SYNC: use the cast hints above when useful.')
@@ -462,7 +515,7 @@ def _commission_text(req,segment,event,pictures,wardrobe,slots,continuity=False,
         'Fill each assigned [Shot N] with specific camera placement, framing, '
         'moving subjects, light, reactions and physical cause/effect. '
         'Use natural lip-sync where appropriate and use tagged SRT to choose the visible performer.',
-        'Use <Subject 1>/<Subject 2> for people in shot prose. '
+        'Use the assigned <Subject N> labels for people in shot prose. '
         'The <Picture N> labels above identify reference assets, not actor actions.',
         'Keep the present scene, wardrobe and object state consistent. '
         'Do not repeat completed events, invent future scenes, swap the singer, '

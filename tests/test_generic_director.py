@@ -70,8 +70,15 @@ class GenericDirectorTests(unittest.TestCase):
                     self.assertNotIn('Full-Reference Mode Rewrite Output Format Guide', system)
                     self.assertIn('CLIP PHASE: CONTINUING', task)
                     self.assertIn('The dancers exchange positions.', output)
-                    self.assertIn(f'<Subject {count}> is Dancer{count}', output)
-                    self.assertEqual(seg['prompt_profile']['draft_contract'], VERSION)
+                    if tagged and not lean:
+                        # Tagged SRT singers now take the Python-locked singer path for any cast size.
+                        self.assertIn(f'S{count} from <Picture {count}>, named Dancer{count}', output)
+                        self.assertNotIn('preceding frame', output)  # no tail frame in this clip
+                    else:
+                        self.assertIn(f'<Subject {count}> is Dancer{count}', output)
+                    from banana_mv.director_shoot import SHOT_DRAFT_VERSION
+                    self.assertEqual(seg['prompt_profile']['draft_contract'],
+                                     SHOT_DRAFT_VERSION if tagged and not lean else VERSION)
                     if tagged:
                         self.assertIn(f'S{count} = <Picture {count}>', task)
                         self.assertIn(f'<Picture {count}>', output)
