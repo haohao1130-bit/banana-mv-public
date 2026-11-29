@@ -80,7 +80,7 @@
     },
     {
       "path": "banana_mv/music_structure.py",
-      "sha256": "8c5739cebfd3b6b8a53f7470e1e5433c812e47aa83616c0184c2c0090ab08a7c"
+      "sha256": "d9b9e88867dde7b1d8c9e86a926c8e2baead3f89da76a60ee11ab8b9ba3ae302"
     },
     {
       "path": "banana_mv/mv_scope.py",
@@ -136,7 +136,7 @@
     },
     {
       "path": "banana_mv/takes.py",
-      "sha256": "ae0ac967ad91ba4460057aee42ed114839e34de0f7cd6a5b98992b8319bb33b4"
+      "sha256": "a5cb102793cb31139c69482dea6be49059dbd52039dea1e57846605afb19cf2c"
     },
     {
       "path": "banana_mv/timed_slots.py",
