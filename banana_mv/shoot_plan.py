@@ -159,7 +159,7 @@ movement and shaped lighting. Make the performance and its surrounding visual de
 active and specific. When dynamic editing is enabled, construct varied viewpoints,
 inserts, reactions and intercuts into a rhythmic sequence, including short shots
 within the same event. Choose the combination creatively, not a rotating camera list.
-Design moving views through an explicit starting composition, path, speed, extent and
+Design moving views through an explicit starting composition, path, tempo-matched speed, extent and
 ending composition; show the changing spatial relationships. Carry action and results
 across cuts. Precise execution supports ambitious photography, not cautious staging.''',
     'extreme':"""PHOTOGRAPHIC INTENSITY: CINEMATIC BURST. Direct a bold, spectacular commercial MV.
@@ -171,7 +171,7 @@ cross-scene montage, using visual connections and contrasts to intensify the seq
 An ordinary task can become striking through its photography and editing. Create
 specific visual ideas even when the user provides only the story spine. Design camera
 paths from clear starting and ending compositions, including foreground passes and
-background displacement where relevant. Commit to direction, extent and speed.
+background displacement where relevant. Commit to direction and extent; match camera speed to the source track tempo, never faster than the music.
 Keep important contact, reactions, vocal performance and causal results legible;
 respect explicit continuous-take requests and the allocated ending. Photographic
 intensity changes the filmmaking, not the assigned characters, vocal roles or outcome.
@@ -891,10 +891,12 @@ Return only the native filming prompt, no analysis, JSON or management instructi
 LEAN_INTENSITY = {
     'normal': 'Natural, grounded camera and performance.',
     'high': 'Assertive, inventive commercial-MV photography: strong angles, depth, shaped light and purposeful movement.',
-    'extreme': ('Explosive cinematic energy: bold angles, fast motivated movement and peak performance. '
+    'extreme': ('Explosive cinematic energy: bold angles, large motivated movement and peak performance, '
+                'all locked to the source track tempo. '
                 'The camera lives inside the action, not beside it: wide-lens extreme close-ups, POV, '
-                'very low or overhead angles, fast arcs, whip pans, strong shake and brief slow motion; '
-                'write camera moves with large amplitude at fast speed.'),
+                'very low or overhead angles, sweeping arcs, whip pans, strong shake and brief slow motion; '
+                'write camera moves with large amplitude at the track tempo, and keep performer motion '
+                'on the beat with no sped-up or rapid movement.'),
 }
 LEAN_MAX_REPAIRS = 2
 _RUNAWAY = re.compile(r'((?:\S+\s+){1,3}?)\1{19,}')
