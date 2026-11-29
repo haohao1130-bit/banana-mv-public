@@ -169,7 +169,7 @@ retention_analysis lists only references actually used, with their
 shot appearances and fully_preserved/partially_preserved as appropriate; audio uses
 <Audio 1>: fully_copy. In detailed_description [Shot 1] has no timestamp; later cuts
 use [Shot N] At MM:SS.mmm, ... . All action fits seconds, excluding alignment padding.
-Bind each actor S1/S2 to <Subject 1>/<Subject 2> and its connected_reference exactly.
+Bind each actor S1, S2, S3… to <Subject 1>, <Subject 2>, <Subject 3>… and its connected_reference exactly.
 Other pictures may be locations, objects or alternate views, not additional people.
 Use only connected <Picture N> and <Audio 1>. Copy the original song with
 <Audio 1>: fully_copy. Show lip sync only for the assigned vocalist; add no speech,
