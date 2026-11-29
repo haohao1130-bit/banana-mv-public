@@ -132,7 +132,7 @@ def run_model(source, output, work):
     result = allin1_infer.analyze(source, model=MODEL, device='cpu', multiprocess=False,
                                 demix_dir=Path(work)/'demix',spec_dir=Path(work)/'spec',overwrite=True)
     raw = asdict(result)
-    Path(output).write_text(json.dumps({k:raw[k] for k in ('bpm','beats','downbeats','segments')},allow_nan=False))
+    Path(output).write_text(json.dumps({k:raw[k] for k in ('bpm','beats','downbeats','segments')},allow_nan=False),encoding='utf-8')
 
 
 if __name__ == '__main__':

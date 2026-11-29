@@ -729,7 +729,7 @@ def retake_worker(job,cfg,song,drive,batch,old_status,originals=None):
                                      guide_frames=guide_files or None,
                                      **app.graph_options(job['request'],seg['seconds'],seg,edited_prompt=edited_prompt))
             graph['16']['inputs']['filename_prefix']=f'BananaMV/{job["id"]}/{i:02d}_v{take["version"]}'
-            app.preflight(cfg,graph);(output('workflow.json')).write_text(json.dumps(graph,ensure_ascii=False,indent=2))
+            app.preflight(cfg,graph);(output('workflow.json')).write_text(json.dumps(graph,ensure_ascii=False,indent=2),encoding='utf-8')
             if job['id'] in app.CANCEL:raise InterruptedError('已停止本次回爐。')
             take['prompt_id']=app.backend.queue_prompt(cfg,graph);app.write_state(job)
             if job['id'] in app.CANCEL:
