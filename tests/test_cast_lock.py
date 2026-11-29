@@ -24,7 +24,11 @@ class CastLockTests(unittest.TestCase):
             '西索登場・妖艷的主角宣言', '━━━━━━', 'Cast: S1, S2.', 'Audio: S1 0.250–14.500s;',
             'otherwise follow Audio 1.', 'SHOT 01｜0.000–3.200s', 'S1 launches from front-left.']}]}]}
         self.assertEqual(w.authored_beats(shot), ['ACT 01；西索登場・妖艷的主角宣言；Cast: S1, S2.'])
-        cue = {'clip_windows': [{'source_notes': [{'title': 'ACT 01', 'actions': ['出拳逼近螢幕，硬切']}]}]}
+        for line in ('SHOT 01 | 0.000-3.200s', 'Shot 1: 0.0–3.2s', 'SHOT 01 (0.000-3.500s): S1 glides.',
+                     'SHOT 01 0.000–3.200s'):
+            variant = {'clip_windows': [{'source_notes': [{'title': 'ACT 01', 'actions': [line]}]}]}
+            self.assertEqual(w.authored_beats(variant), ['ACT 01'], line)
+        cue = {'clip_windows': [{'source_notes': [{'title': 'ACT 01', 'actions': ['出拳逼近螢幕，硬切', '第3 shot 要更快']}]}]}
         self.assertIsNone(w.authored_beats(cue))
 
 

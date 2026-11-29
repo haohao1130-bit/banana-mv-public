@@ -396,7 +396,8 @@ def _beat_keys(beat, req, count):
 
 _ROLE = re.compile(r'\bS\d+\b', re.I)
 _PICTURE_REF = re.compile(r'<Picture \d+>|@圖片\d+|圖片\d+')
-_SHOT_LINE = re.compile(r'\bSHOT\s*\d+\s*[｜|]', re.I)
+# 'SHOT 01｜0.000–3.200s', 'SHOT 01 | …', 'Shot 1: …', 'SHOT 01 (0.0-3.5s)', 'SHOT 01 0.0–3.2s'
+_SHOT_LINE = re.compile(r'\bSHOT\s*\d+\s*(?:[｜|:：(（]|\d+(?:\.\d+)?\s*s?\s*[–~-])', re.I)
 _NOTE_SKIP = re.compile(r'^\s*(?:[━─=＝-]{3,}|Audio:|Shot\b|SHOT\b|otherwise\b|\d+(?:\.\d+)?\s*[–-]\s*\d)', re.I)
 
 
@@ -652,6 +653,10 @@ def _batch_shots(cfg, req, segments, originals, work, rewrite, task, fingerprint
         state['beat_keys'] = [{} for _ in authored]
         state['setup'] = task['author_setup']
         state['outline_source'] = 'authored_shots'
+        # Visible proof in the run folder that the full script skipped the outline.
+        (work / 'whole_song_outline_skipped.txt').write_text(
+            'Full SHOT-level script detected in every clip window: 35B outline skipped; '
+            'your script is used as the outline.\n', encoding='utf-8')
         save()
     if not state['beats']:
         from banana_mv.director_examples import reference_index
