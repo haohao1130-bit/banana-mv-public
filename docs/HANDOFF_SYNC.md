@@ -9,7 +9,7 @@
 
 | 分支 | 版號 | 用途 | 規則 |
 |---|---|---|---|
-| `experiment/rtx5070-480p-local` | ≥ `8a4e98a`（以 `git log -1` 為準） | 作者本機 RTX 5070 12GB 版（9B + 35B） | 所有新功能只進這裡 |
+| `experiment/rtx5070-480p-local` | ≥ `d61c04e`（以 `git log -1` 為準） | 作者本機 RTX 5070 12GB 版（9B + 35B） | 所有新功能只進這裡 |
 | `main` | `bfcb812` | 線上版／Colab，**只有 9B** | **不要動**。線上跑不動 35B |
 
 - 作者說「改本機版就好」＝只改 `experiment/rtx5070-480p-local`。
@@ -102,6 +102,8 @@ python3 -m unittest discover -s tests     # 目前 536 tests 全過
 
 | PR | 合併後版號 | 內容 |
 |---|---|---|
+| #69 | `d61c04e` | 35B CPU-MoE 預設 30 → 32 層（五張參考圖 30 層爆顯存） |
+| #68 | `6d302f7` | 交接檔補上 #65–#67 合併紀錄 |
 | #67 | `8a4e98a` | 9B CLIP/LEAN high·extreme 強度文字鎖定原曲節拍，不再要求加速 |
 | #66 | `2ef56c7` | 35B high·extreme 強度文字鎖定原曲節拍，移除「energetic / cinematic peaks」 |
 | #65 | `33bbd4c` | 交接檔同步 30 層預設與合併紀錄 |
