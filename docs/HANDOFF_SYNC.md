@@ -9,7 +9,7 @@
 
 | 分支 | 版號 | 用途 | 規則 |
 |---|---|---|---|
-| `experiment/rtx5070-480p-local` | ≥ `ec5421e`（以 `git log -1` 為準） | 作者本機 RTX 5070 12GB 版（9B + 35B） | 所有新功能只進這裡 |
+| `experiment/rtx5070-480p-local` | ≥ `1efe782`（以 `git log -1` 為準） | 作者本機 RTX 5070 12GB 版（9B + 35B） | 所有新功能只進這裡 |
 | `main` | `bfcb812` | 線上版／Colab，**只有 9B** | **不要動**。線上跑不動 35B |
 
 - 作者說「改本機版就好」＝只改 `experiment/rtx5070-480p-local`。
@@ -69,7 +69,7 @@ python3 -m unittest discover -s tests     # 目前 536 tests 全過
 
 ## 7. 35B 執行設定（`banana_mv/director35.py`）
 
-- llama-server port 8091，CPU-MoE 29 層，32K context，MTP 開，可看圖（mmproj 是**視覺**，模型聽不到音訊）。
+- llama-server port 8091，CPU-MoE **30 層**（預設，#64 由 29 改為 30；五張參考圖在 29 層曾爆顯存，30 層的實機結果尚待驗證，顯存約 10.8G），32K context，MTP 開，可看圖（mmproj 是**視覺**，模型聽不到音訊）。
 - 思考時總輸出 16384，思考額度預設 4096（可選 4K/8K/12K/不限，需留 ≥4096 給正式稿）。
 - `reasoning_budget_message`：額度用完時注入收尾句，讓 35B 同一次請求交稿。舊版 llama.cpp 會忽略，退回「關思考重跑」。
 - `cache_prompt: True`（**不要改回 False**）：後續批次與重試沿用共同前綴。分批 payload 順序是刻意的：不變欄位（setup、bindings、outline、style…）在前，會變的（notebook、ledger、handoff、clip_windows）在後。
@@ -84,6 +84,7 @@ python3 -m unittest discover -s tests     # 目前 536 tests 全過
 
 - 問題紀錄：`record_issue` 寫入 `F:\BANANA35B\runs\issues` 與 `issues.jsonl`。新 bug 一律記錄在那裡。
 - 前端：`web/index.html` 墨／紙主題，手機版已調；舞蹈、武術 LoRA 選到就**預設勾選**。
+- 一鍵短片（`banana-film-public`，獨立 repo）：`film-v2-rtx5070-fdrive` 目前 `3195a982c`（合併 PR #32：30 層預設、移除 Colab 提示）。該 repo 的 35B 文字改寫走 `film35.py`，與本檔的 MV 路由規則獨立。
 - 重開專案：`/api/mv/rebind` 會把圖片、音樂、共同設定一起帶回。
 
 ## 10. 禁止事項速查
@@ -101,6 +102,7 @@ python3 -m unittest discover -s tests     # 目前 536 tests 全過
 
 | PR | 合併後版號 | 內容 |
 |---|---|---|
+| #64 | `1efe782` | 35B CPU-MoE 預設 30 層；移除線上版 Colab ③ 提示 |
 | #61 | `ec5421e` | 本交接檔 |
 | #60 | `68b7229` | 思考收尾句、prompt cache、短思考規則、更多 SHOT 格式 + 跳過標記 |
 | #59 | `a8b5c47` | 35B 筆記本 + 運鏡帳本；9B SRT 歌手路徑泛用到 N 人（含 #58） |
