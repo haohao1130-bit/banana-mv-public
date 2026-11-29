@@ -391,41 +391,72 @@ _SHOT_LINE = re.compile(r'\bSHOT\s*\d+\s*[｜|]', re.I)
 _NOTE_SKIP = re.compile(r'^\s*(?:[━─=＝-]{3,}|Audio:|Shot\b|SHOT\b|otherwise\b|\d+(?:\.\d+)?\s*[–-]\s*\d)', re.I)
 
 
+def _binding_parts(line):
+    """Split '<Picture 1>＝西索＝S1' style lines; None when the line binds no picture."""
+    if '＝' not in line and '=' not in line:
+        return None
+    parts = [part.strip(' \t。．.，,；;：:') for part in re.split(r'[＝=]', line)]
+    if len(parts) < 2 or not any(_PICTURE_REF.search(part) for part in parts):
+        return None
+    return [part for part in parts if part]
+
+
+def _name(part):
+    """The bare name in a binding part ('蕉彌（拳擊手，不唱歌）' -> '蕉彌'), else None."""
+    head = re.split(r'[（(]', part)[0].strip()
+    if (not head or re.fullmatch(r'S\d+', head, re.I) or _PICTURE_REF.search(head)
+            or len(head) > 24 or re.search(r'[，,。、]|\s{2,}', head)):
+        return None
+    return head
+
+
 def cast_names(author_setup):
-    """{role: [names]} from authored binding lines such as <Picture 1>＝西索＝S1."""
+    """{role: [names]} from authored lines such as <Picture 1>＝西索＝S1 (any number of roles)."""
     names = {}
     for line in str(author_setup or '').splitlines():
-        if '＝' not in line and '=' not in line:
+        parts = _binding_parts(line)
+        if not parts:
             continue
-        parts = [part.strip(' \t。．.，,；;：:') for part in re.split(r'[＝=]', line)]
         roles = [part.upper() for part in parts if re.fullmatch(r'S\d+', part, re.I)]
-        if len(roles) != 1 or not any(_PICTURE_REF.search(part) for part in parts):
-            continue
-        for part in parts:
-            if part and not re.fullmatch(r'S\d+', part, re.I) and not _PICTURE_REF.fullmatch(part) \
-                    and len(part) <= 24 and not re.search(r'\s{2,}|[，,。]', part):
-                names.setdefault(roles[0], []).append(part)
+        if len(roles) == 1:
+            names.setdefault(roles[0], []).extend(name for name in map(_name, parts) if name)
     return names
 
 
+def cast_pictures(author_setup):
+    """{name: picture} for names bound to exactly one picture, singers or not."""
+    found = {}
+    for line in str(author_setup or '').splitlines():
+        parts = _binding_parts(line)
+        if not parts:
+            continue
+        pictures = [ref for part in parts for ref in re.findall(r'<Picture \d+>', part)]
+        for name in filter(None, map(_name, parts)):
+            found[name] = pictures[0] if len(pictures) == 1 else None
+    return {name: picture for name, picture in found.items() if picture}
+
+
 def cast_bindings(author_setup):
-    """Python-owned cast table sent to every 35B call; never written by the model."""
+    """Python-owned cast table sent to every 35B call: every picture binding the
+    author wrote (singers, non-singing cast and locations); never model-written."""
     rows = []
     for line in str(author_setup or '').splitlines():
-        parts = [part.strip(' \t。．.，,；;：:') for part in re.split(r'[＝=]', line)]
-        if len(parts) >= 2 and any(_PICTURE_REF.search(part) for part in parts) and any(
-                re.fullmatch(r'S\d+', part, re.I) for part in parts):
-            rows.append(' = '.join(part for part in parts if part))
+        parts = _binding_parts(line)
+        if parts:
+            rows.append(' = '.join(parts))
     return rows
 
 
-def fix_cast_labels(text, names):
-    """Correct 'name (S2)' / 'S2 (name)' when the authored table binds name to another role."""
+def fix_cast_labels(text, names, pictures=None):
+    """Correct 'name (S2)' / 'S2 (name)' and 'name (<Picture N>)' that contradict the table."""
     for role, aliases in names.items():
         for name in aliases:
             escaped = re.escape(name)
             text = re.sub(escaped + r'(\s*[（(]\s*)S\d+(\s*[）)])', lambda m: name + m.group(1) + role + m.group(2), text)
             text = re.sub(r'S\d+(\s*[（(]\s*)' + escaped + r'(\s*[）)])', lambda m: role + m.group(1) + name + m.group(2), text)
+    for name, picture in (pictures or {}).items():
+        text = re.sub(re.escape(name) + r'(\s*[（(]\s*)<Picture \d+>(\s*[）)])',
+                      lambda m: name + m.group(1) + picture + m.group(2), text)
     return text
 
 
@@ -527,6 +558,7 @@ def _batch_shots(cfg, req, segments, originals, work, rewrite, task, fingerprint
     if progress:
         progress(len(accepted), len(segments), bool(state['beats']))
     names = cast_names(task['author_setup'])
+    pictures_by_name = cast_pictures(task['author_setup'])
     bindings = cast_bindings(task['author_setup'])
     if not state['beats'] and (authored := authored_beats(task)):
         state['beats'] = authored
@@ -554,12 +586,12 @@ def _batch_shots(cfg, req, segments, originals, work, rewrite, task, fingerprint
         # redefine who is S1/S2, so its setup is dropped when the author bound roles.
         if authored_roles or bindings:
             setup = ''
-        state['beats'] = [fix_cast_labels(_visual(beat.get('event'), 'event', req, count), names)
+        state['beats'] = [fix_cast_labels(_visual(beat.get('event'), 'event', req, count), names, pictures_by_name)
                           for beat in beats]
         state['beat_keys'] = [_beat_keys(beat, req, count) for beat in beats]
         for keys in state['beat_keys']:
             if keys.get('cast'):
-                keys['cast'] = fix_cast_labels(keys['cast'], names)
+                keys['cast'] = fix_cast_labels(keys['cast'], names, pictures_by_name)
         state['setup'] = '\n\n'.join(filter(None, (task['author_setup'], setup)))
         save()
 
@@ -606,7 +638,7 @@ def _batch_shots(cfg, req, segments, originals, work, rewrite, task, fingerprint
                 for shot in local:
                     for key in ('visual', 'bindings', 'continuation'):
                         if isinstance(shot.get(key), str):
-                            shot[key] = fix_cast_labels(shot[key], names)
+                            shot[key] = fix_cast_labels(shot[key], names, pictures_by_name)
                 handoff = _visual(clip.get('handoff'), 'handoff', req, count)
                 if len(handoff) > 1000:
                     raise SceneStateError(f'第 {number} 槽的交接摘要超過 1000 字元。')

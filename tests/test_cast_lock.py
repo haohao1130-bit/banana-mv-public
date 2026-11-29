@@ -28,6 +28,30 @@ class CastLockTests(unittest.TestCase):
         self.assertIsNone(w.authored_beats(cue))
 
 
+ENSEMBLE = """<Picture 1>＝蕉大師＝S1。
+S2 = <Picture 2> = 小語
+<Picture 3>＝蕉彌（拳擊手，不唱歌）
+<Picture 4>、<Picture 5>＝拳王＝S3
+<Picture 6> = 猴哥 = 裁判
+<Picture 7>＝西索＝S4
+<Picture 8>＝庫洛洛＝S5
+<Picture 9>＝演唱會舞台"""
+
+
+class EnsembleCastTests(unittest.TestCase):
+    def test_five_singers_non_singing_cast_and_locations(self):
+        names = w.cast_names(ENSEMBLE)
+        self.assertEqual(names, {'S1': ['蕉大師'], 'S2': ['小語'], 'S3': ['拳王'], 'S4': ['西索'], 'S5': ['庫洛洛']})
+        pictures = w.cast_pictures(ENSEMBLE)
+        self.assertEqual(pictures['蕉彌'], '<Picture 3>')  # non-singer, parenthetical note stripped
+        self.assertEqual(pictures['裁判'], '<Picture 6>')
+        self.assertNotIn('拳王', pictures)  # two outfits: picture cannot be inferred
+        self.assertEqual(len(w.cast_bindings(ENSEMBLE)), 8)  # every authored picture binding
+        self.assertEqual(
+            w.fix_cast_labels('庫洛洛（S4）踢向西索 (S5)；蕉彌（<Picture 6>）倒地；拳王（S1）大笑', names, pictures),
+            '庫洛洛（S5）踢向西索 (S4)；蕉彌（<Picture 3>）倒地；拳王（S3）大笑')
+
+
 class DirectorRouteTests(unittest.TestCase):
     def test_thinking_picks_the_engine_for_new_tasks(self):
         from banana_mv import server
