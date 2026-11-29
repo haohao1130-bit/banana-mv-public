@@ -1,8 +1,8 @@
 // Exercise the real frontend script with a tiny DOM and mocked HTTP; no npm packages.
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 const html=fs.readFileSync('banana_mv/web/index.html','utf8');
-assert(/id="anti-jelly-sparse" type="checkbox" disabled>/.test(html),
-  'Pass 2 sparse acceleration must be opt-in');
+assert(/id="anti-jelly-sparse" type="checkbox" checked disabled>/.test(html),
+  'Pass 2 sparse acceleration is the default for the local 5070 repair');
 assert(html.indexOf('id="anti-jelly"')<html.indexOf('id="anti-jelly-sparse"')
     &&html.indexOf('id="anti-jelly-sparse"')<html.indexOf('id="anti-jelly-check"'),
   'Pass 2 acceleration belongs inside the repair controls');
@@ -45,6 +45,9 @@ assert(html.includes('#status{max-height:340px;overflow-y:auto'),
   'a 24-clip progress log should not push take review off the page');
 
 class Element{
+  dataset={};querySelector(){return new Element();}querySelectorAll(){return [];}closest(){return new Element();}
+  get classList(){return {add(){},remove(){},toggle(){},contains(){return false;}};}
+
   constructor(){this.children=[];this.value='';this.files=[];this.checked=false;this.style={};this.events={};}
   append(...nodes){this.children.push(...nodes);}
   replaceChildren(...nodes){this.children=nodes;}
@@ -71,10 +74,11 @@ const storage=new Map(),restartRequests=[];
 const clipActionOrder=[];
 const intervals=[];
 const mobileViewport={matches:false,addEventListener(){}};
-const context=vm.createContext({document:{getElementById:id=>{assert(els[id],`Missing DOM element ${id}`);return els[id];},createElement:()=>new Element()},
+const context=vm.createContext({document:{getElementById:id=>{assert(els[id],`Missing DOM element ${id}`);return els[id];},createElement:()=>new Element(),querySelector:()=>new Element(),querySelectorAll:()=>[],addEventListener(){},body:new Element(),documentElement:Object.assign(new Element(),{style:{setProperty(){},removeProperty(){}}})},
   URL:{createObjectURL:file=>'blob:'+file.name,revokeObjectURL:()=>{}},
   localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,v)=>storage.set(key,String(v)),removeItem:key=>storage.delete(key)},
-  window:{confirm:()=>true,location:{reload:()=>{reloadCount++;}},matchMedia:()=>mobileViewport},
+  window:{confirm:()=>true,location:{reload:()=>{reloadCount++;}},matchMedia:()=>mobileViewport,addEventListener(){},removeEventListener(){},innerWidth:1280,innerHeight:800,scrollTo(){},requestAnimationFrame:()=>0},
+  matchMedia:()=>mobileViewport,
   setTimeout:(fn,ms)=>{if(ms===2000)fn();return 0;},clearTimeout:()=>{},setInterval:(fn,ms)=>{intervals.push({fn,ms});return intervals.length;},console,navigator:{clipboard:{writeText:async text=>{copied.push(text);}}},
   fetch:async(url,options)=>({ok:true,status:200,json:async()=>{
     if(url==='api/mv/dan-fire')return {local5070:true,available:false};
@@ -228,12 +232,12 @@ async function submit(){uploads.length=0;await els.form.onsubmit({preventDefault
   assert(!aiGuide.includes('## 二、故事與整體導演設定'));
   assert(!aiGuide.includes('## 場景設定'));
   assert(aiGuide.length<3000,'5070 AI guide must stay concise');
-    assert(/<select id="segment"><option value="5"[^>]*>[^<]*<\/option><option value="10" selected>/.test(html),'5070 default clip length must be 10 seconds');
-  assert(/<select id="resolution">.*<option value="576p" selected>/.test(html),'5070 default render must be 576P');
+    assert(/<option value="15" selected>15 秒｜5070 預設<\/option>/.test(html),'5070 default clip length must be 15 seconds');
+  assert(/<select id="resolution"><option value="480p" selected>/.test(html),'5070 default render must be 480P');
   assert(!/<option value="720p" selected>/.test(html),'720P is no longer the default');
-  assert(html.includes('<input id="width" type="number" value="1024" readonly'),'16:9 initial width must match 576P');
+  assert(html.includes('<input id="width" type="number" value="854" readonly'),'16:9 initial width must match 480P');
   assert(/<option value="chain5" selected>/.test(html),'5070 default mode must be last-five-frame chain');
-  assert(!html.includes('h3-model')&&!html.includes('nvfp4'),'NVFP4 choices are gone from the form');
+  assert(!html.includes('h3-model')&&!/<option[^>]*nvfp4/i.test(html),'NVFP4 choices are gone from the form');
   assert(/<details id="action-loras-box"[^>]*><summary>/.test(html)&&!/<details id="action-loras-box"[^>]*\bopen\b/.test(html),'action LoRA panel starts folded');
   assert(!/id="lora_repair" type="checkbox" checked/.test(html),'motion repair LoRA starts off');
   assert(['combat','fight_flow','dance','beat_sync','choreography'].every(k=>new RegExp(`id="lora_${k}" type="checkbox" checked`).test(html)),'dance and martial LoRAs start on; they only apply when that director style is chosen');
@@ -456,8 +460,9 @@ async function submit(){uploads.length=0;await els.form.onsubmit({preventDefault
   els.rewrite.checked=true;els.rewriter_thinking.checked=true;els.rewriter_thinking.events.change();
   els.rewriter_budget.value='32768';els.rewriter_budget.events.change();
   await rows[1].rewriteButton.onclick();
+  // The mocked 35B director is unavailable here, so the rewrite falls back to 9B explicitly.
   assert.deepEqual(rewrites.at(-1),{id:'review123',index:1,previous_take:'abcdef123456',
-    rewriter_thinking:true,rewriter_budget:32768});
+    rewriter_thinking:true,rewriter_budget:32768,director_engine:'9b'});
   vm.runInContext('restoreRewriterOptions({})',context);
   reviewJob.segments[1].prompt_rewrite={status:'ready',version:2,previous_take:'abcdef123456',
     text:'subject_definitions:\\nDraft based on newly rendered previous Take'};

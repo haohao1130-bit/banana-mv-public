@@ -225,11 +225,14 @@ def graph_options(req, seconds, segment=None, *, edited_prompt=False):
     repair_sparse_final = req.get('anti_jelly_sparse_final', False)
     if not isinstance(repair_sparse_final, bool):
         raise ValueError('anti_jelly_sparse_final 必須為布林值。')
+    repair_scale = req.get('anti_jelly_spatial_scale', 1.0)
+    if isinstance(repair_scale, bool) or repair_scale not in (1.0, 1.5):
+        raise ValueError('anti_jelly_spatial_scale 只能是 1.0 或 1.5。')
     if repair:
         anti_jelly.validate_request(req, local5070=backend.PORT == 8193)
     h3_nvfp4 = req.get('h3_nvfp4', False)
     h3_ref2va_turbo = req.get('h3_ref2va_turbo', False)
-    steps = req.get('sampling_steps', 8)
+    steps = req.get('sampling_steps', 10)
     if h3_ref2va_turbo and (not h3_nvfp4 or steps != 8):
         raise ValueError('Ref2VA Turbo 須搭配 NVFP4 並使用 8 步。')
     allowed_steps = (4, 6, 8, 10) if h3_nvfp4 else (4, 6, 8, 10, 12)
@@ -257,7 +260,8 @@ def graph_options(req, seconds, segment=None, *, edited_prompt=False):
             **({'action_loras': loras} if loras is not None else {}),
             **({'anti_jelly': True,
                 **({'anti_jelly_sparse': True} if repair_sparse else {}),
-                **({'anti_jelly_sparse_final': True} if repair_sparse and repair_sparse_final else {})} if repair else {}),
+                **({'anti_jelly_sparse_final': True} if repair_sparse and repair_sparse_final else {}),
+                **({'anti_jelly_spatial_scale': float(repair_scale)} if repair_scale != 1.0 else {})} if repair else {}),
             **native}
 
 
@@ -1061,7 +1065,7 @@ def start(req):
     if not isinstance(req.get('lean_commission', True), bool):
         raise ValueError('精簡通告單必須為勾選值。')
     req=dict(req,lean_commission=req.get('lean_commission', True),
-             sampling_steps=req.get('sampling_steps',8),audio_analysis=req.get('audio_analysis', True),
+             sampling_steps=req.get('sampling_steps',10),audio_analysis=req.get('audio_analysis', True),
              director_version=2,optimizer_version=1,story_plan=req.get('story_plan', True),
              director_schema=whole_song.VERSION if full_director else (
                  whole_song.DIRECT_SCRIPT if req.get('direct_script') is True else 6),
