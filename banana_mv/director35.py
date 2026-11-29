@@ -216,6 +216,14 @@ it. These are creative aspirations, not additional acceptance gates.
 """
 
 
+# Logged thinking spent most of its tokens restating the input and drafting the
+# answer twice before writing it a third time.
+THINKING_RULE = ('THINKING: keep your reasoning short and decision-focused. Do not restate or '
+                 'summarise the input, and do not draft the answer prose inside your reasoning. '
+                 'Decide only what is not already given (structure, camera choices, continuity '
+                 'risks), then write the final answer directly.')
+
+
 def creative_system(system):
     """Add the artistic benchmark to a creative drafting system prompt."""
     return system + '\n\n' + CREATIVE_QUALITY
@@ -236,6 +244,12 @@ def messages(system, parts):
         content = '\n'.join(x['text'] for x in content)
     return [{'role':'system','content':system},{'role':'user','content':content}]
 
+# Injected by llama.cpp when the thinking budget runs out, so 35B closes its own
+# reasoning and writes the answer in the same request instead of being cut off.
+BUDGET_MESSAGE = ('\n\nI am out of thinking budget. I will stop analysing now '
+                  'and write the complete final answer in the requested format.\n')
+
+
 def stream_call(lab, msg, o, run, attempt, sampling):
     """Keep the original caller's sampling/repair settings, save raw SSE and formal output."""
     from urllib.request import Request
@@ -255,8 +269,13 @@ def stream_call(lab, msg, o, run, attempt, sampling):
     payload={'model':'banana35b','messages':msg,'stream':True,'stream_options':{'include_usage':True},'timings_per_token':True,'return_progress':True,
              'max_tokens':o['max_tokens'],'temperature':float(sampling.get('temperature',.7)),
              'top_p':float(sampling.get('top_p',.8)),'top_k':int(sampling.get('top_k',20)),
-             'seed':o['seed'],'chat_template_kwargs':kwargs,'cache_prompt':False,
+             'seed':o['seed'],'chat_template_kwargs':kwargs,
+             # Reuse the shared prefix (system rules, setup, outline) across batches
+             # and retries; only the changed tail is prefilled again.
+             'cache_prompt':True,
              'reasoning_budget_tokens':reasoning_budget}
+    if reasoning_budget > 0:
+        payload['reasoning_budget_message'] = BUDGET_MESSAGE
     if 'presence_penalty' in sampling:payload['presence_penalty']=float(sampling['presence_penalty'])
     started=time.monotonic();first=None;out='';reason='';metrics={};finish=None;done=False
     request=Request(lab.BASE+'/v1/chat/completions',data=json.dumps(payload,ensure_ascii=False).encode(),headers={'Content-Type':'application/json'})
@@ -312,6 +331,8 @@ def _rewrite(cfg,system,parts,job_id,stopped):
     from banana_mv import services as backend
     lab = load()
     o = dict(cfg['director35'])
+    if cfg['rewriter']['thinking']:
+        system = system + '\n\n' + THINKING_RULE
     msg = messages(system,parts)
     vision = isinstance(msg[1]['content'],list)
     _stats(vision=vision)

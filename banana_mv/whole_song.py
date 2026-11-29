@@ -396,7 +396,8 @@ def _beat_keys(beat, req, count):
 
 _ROLE = re.compile(r'\bS\d+\b', re.I)
 _PICTURE_REF = re.compile(r'<Picture \d+>|@圖片\d+|圖片\d+')
-_SHOT_LINE = re.compile(r'\bSHOT\s*\d+\s*[｜|]', re.I)
+# 'SHOT 01｜0.000–3.200s', 'SHOT 01 | …', 'Shot 1: …', 'SHOT 01 (0.0-3.5s)', 'SHOT 01 0.0–3.2s'
+_SHOT_LINE = re.compile(r'\bSHOT\s*\d+\s*(?:[｜|:：(（]|\d+(?:\.\d+)?\s*s?\s*[–~-])', re.I)
 _NOTE_SKIP = re.compile(r'^\s*(?:[━─=＝-]{3,}|Audio:|Shot\b|SHOT\b|otherwise\b|\d+(?:\.\d+)?\s*[–-]\s*\d)', re.I)
 
 
@@ -652,6 +653,10 @@ def _batch_shots(cfg, req, segments, originals, work, rewrite, task, fingerprint
         state['beat_keys'] = [{} for _ in authored]
         state['setup'] = task['author_setup']
         state['outline_source'] = 'authored_shots'
+        # Visible proof in the run folder that the full script skipped the outline.
+        (work / 'whole_song_outline_skipped.txt').write_text(
+            'Full SHOT-level script detected in every clip window: 35B outline skipped; '
+            'your script is used as the outline.\n', encoding='utf-8')
         save()
     if not state['beats']:
         from banana_mv.director_examples import reference_index
@@ -687,19 +692,21 @@ def _batch_shots(cfg, req, segments, originals, work, rewrite, task, fingerprint
     while len(accepted) < len(segments):
         start = len(accepted)
         stop = min(start + BATCH_SIZE, len(segments))
+        # Fields identical for every batch come first so llama.cpp's prompt cache
+        # can reuse them; per-batch memory and windows come last.
         local_task = {
             'shared_setup': state['setup'],
             'cast_bindings': bindings,
-            'director_notebook': notebook_view(state),
-            'camera_ledger': camera_ledger(accepted),
             'whole_song_outline': state['beats'],
             'style': task['style'],
             'intensity': task['intensity'],
             'editing': task['editing'],
+            'predicted_bpm': task['music']['predicted_bpm'],
+            'director_notebook': notebook_view(state),
+            'camera_ledger': camera_ledger(accepted),
             'incoming_handoff': accepted[-1]['handoff'] if accepted else '',
             'clip_windows': [_shot_window(req, seg, window, task['ending']) for window, seg in
                              zip(task['clip_windows'][start:stop], segments[start:stop])],
-            'predicted_bpm': task['music']['predicted_bpm'],
         }
         for offset, window in enumerate(local_task['clip_windows']):
             keys = state['beat_keys'][start + offset] if start + offset < len(state['beat_keys']) else {}
