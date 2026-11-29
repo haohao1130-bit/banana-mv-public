@@ -52,6 +52,18 @@ class EnsembleCastTests(unittest.TestCase):
             '庫洛洛（S5）踢向西索 (S4)；蕉彌（<Picture 3>）倒地；拳王（S3）大笑')
 
 
+class BindingFormatTests(unittest.TestCase):
+    def test_user_formats_with_trailing_notes_and_colons(self):
+        from banana_mv.core import map_image_mentions
+        boxing = map_image_mentions('@圖片1 = 蕉大師 = S1，演唱會男主唱，外型與服裝依參考圖。\n'
+                                    '@圖片3 = 蕉彌，拳擊手，全程不唱歌。\nS1+S2 = 蕉大師與小語合唱。', 9)
+        self.assertEqual(w.cast_names(boxing), {'S1': ['蕉大師']})
+        self.assertEqual(w.cast_pictures(boxing), {'蕉大師': '<Picture 1>', '蕉彌': '<Picture 3>'})
+        colon = map_image_mentions('S1：@圖片1 蕉大師\nS2：@圖片2 小語\nLocation: main runway.', 9)
+        self.assertEqual(w.cast_names(colon), {'S1': ['蕉大師'], 'S2': ['小語']})
+        self.assertEqual(len(w.cast_bindings(colon)), 2)  # lines without a picture are not cast rows
+
+
 class DirectorRouteTests(unittest.TestCase):
     def test_thinking_picks_the_engine_for_new_tasks(self):
         from banana_mv import server

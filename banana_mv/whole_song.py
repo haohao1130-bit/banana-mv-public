@@ -400,33 +400,48 @@ _SHOT_LINE = re.compile(r'\bSHOT\s*\d+\s*[｜|]', re.I)
 _NOTE_SKIP = re.compile(r'^\s*(?:[━─=＝-]{3,}|Audio:|Shot\b|SHOT\b|otherwise\b|\d+(?:\.\d+)?\s*[–-]\s*\d)', re.I)
 
 
+_ROLE_HEAD = re.compile(r'\s*(S\d+)(?![\w+])', re.I)
+
+
 def _binding_parts(line):
-    """Split '<Picture 1>＝西索＝S1' style lines; None when the line binds no picture."""
-    if '＝' not in line and '=' not in line:
+    """Split a binding line; None when it binds no picture.
+
+    Accepts '<Picture 1>＝西索＝S1', 'S2 = <Picture 2> = 小語',
+    '<Picture 1> = 蕉大師 = S1，演唱會男主唱…' and 'S1：<Picture 1> 蕉大師'.
+    """
+    if not _PICTURE_REF.search(line):
         return None
-    parts = [part.strip(' \t。．.，,；;：:') for part in re.split(r'[＝=]', line)]
-    if len(parts) < 2 or not any(_PICTURE_REF.search(part) for part in parts):
-        return None
-    return [part for part in parts if part]
+    parts = re.split(r'[＝=]', line)
+    if len(parts) < 2:
+        parts = re.split(r'[：:]', line, maxsplit=1)
+    parts = [part.strip(' \t。．.，,；;') for part in parts]
+    return [part for part in parts if part] if len(parts) >= 2 else None
+
+
+def _role(part):
+    match = _ROLE_HEAD.match(part)
+    return match[1].upper() if match else None
 
 
 def _name(part):
-    """The bare name in a binding part ('蕉彌（拳擊手，不唱歌）' -> '蕉彌'), else None."""
-    head = re.split(r'[（(]', part)[0].strip()
-    if (not head or re.fullmatch(r'S\d+', head, re.I) or _PICTURE_REF.search(head)
-            or len(head) > 24 or re.search(r'[，,。、]|\s{2,}', head)):
+    """The bare name in a binding part ('蕉彌，拳擊手…' / '<Picture 1> 蕉大師' -> name), else None."""
+    if _role(part):
+        return None
+    text = _PICTURE_REF.sub(' ', part).strip(' \t、,，')
+    head = re.split(r'[（(，,。、；;：:]', text)[0].strip()
+    if not head or len(head) > 24 or re.search(r'\s{2,}', head):
         return None
     return head
 
 
 def cast_names(author_setup):
-    """{role: [names]} from authored lines such as <Picture 1>＝西索＝S1 (any number of roles)."""
+    """{role: [names]} from authored binding lines (any number of roles)."""
     names = {}
     for line in str(author_setup or '').splitlines():
         parts = _binding_parts(line)
         if not parts:
             continue
-        roles = [part.upper() for part in parts if re.fullmatch(r'S\d+', part, re.I)]
+        roles = [role for role in map(_role, parts) if role]
         if len(roles) == 1:
             names.setdefault(roles[0], []).extend(name for name in map(_name, parts) if name)
     return names
