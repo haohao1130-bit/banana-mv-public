@@ -105,7 +105,7 @@ def options(request):
         return None
     thinking = request.get('rewriter_thinking') is True
     o = {'ctx': request.get('director35_context', 32768 if thinking else 16384),
-         'moe': request.get('director35_cpu_moe', 32),
+         'moe': request.get('director35_cpu_moe', 30),
          'kv': request.get('director35_kv', 'q8_0'),
          'mtp': request.get('director35_mtp', True),
          'max_tokens': request.get('director35_output', 16384 if thinking else 4096),
