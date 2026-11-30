@@ -94,26 +94,21 @@ OUTLINE_SYSTEM = """你是 BANANAMV 的編劇。你只寫「共同設定」與�
 
 參考索引：BANANAMV 有一份實拍驗證過的範例索引，列在 REFERENCE INDEX。不要盲猜拍法：段落的活動或曲風符合某一列時，把該列的關鍵字寫進 style（例如詠春對打寫「wing chun push hands」），Python 會在導演階段調出那份範例。沒有相符的就留空，導演會依通則寫。"""
 
-SLOT_SYSTEM = """Write shots only for the supplied clip_windows. Return one JSON object:
+SLOT_SYSTEM = """Write shots for exactly one supplied clip window. Return one JSON object:
 {"clips":[{"index":<slot index>,"handoff":"concise visible state at the cut out",
  "shots":[{"at":0,"mode":"story",
  "picture_bindings":"identity or current appearance unique to this shot",
- "visual":"finished English H3 camera prose"}]}],
- "notebook":"your own continuity notes for a possible resume (under 600 characters)"}
-Write the clips array first. Finish each clip object in order before starting the next.
-For each subsequent clip, continue the physical state established in your preceding
-clip. Complete the requested windows within the available output budget.
-Follow the whole-song outline and the requested windows' source notes. Shared setup applies
-throughout. Use original picture numbers. Fill only the requested one-based
-slots in order, with a shot at 0 in each. at is clip-local and must increase
-strictly below each window's duration; place no new shot at the endpoint.
+ "visual":"finished English H3 camera prose"}]}]}
+Follow the whole-song outline and the current window's source notes. Shared
+setup applies throughout. Use original picture numbers and the requested
+one-based slot index. Put a shot at 0. Other shot starts are clip-local and must
+increase strictly below the window's duration.
 Python computes shot ends, overlap, media numbering and H3 fields.
-Continue ongoing action from incoming_handoff. For each slot, handoff captures
-final positions, current appearance, props and ongoing motion for the next slot
-in one or two sentences. All structured time values in each window are seconds
-from its own start. Start the clock at 0 for every slot, regardless of its index.
+Continue ongoing action from incoming_handoff. Capture final positions, current
+appearance, props and ongoing motion for the next slot in one or two sentences.
+Start the clock at 0 for every slot, regardless of its index.
 Treat music cues as action or editing options; a beat does not require a cut.
-A window's planned keys are the outline's scene, cast, activity, style and end
+The window's planned keys are the outline's scene, cast, activity, style and end
 state. Follow them unless the window's source notes say otherwise.
 Assign mode by actual on-screen activity. Honor authored events, roles,
 chronology and ending. Develop recurring visual motifs.
@@ -123,19 +118,13 @@ reveal. Vary shot count by action, preserving deliberate long takes.
 Use measured or predicted music features as clues. Honor explicit SRT times and
 roles. Do not copy lyrics, recite them, or add subtitles. Untagged time does not
 imply silence. Do not invent heard sounds or new picture references.
-The supplied images and shared JSON describe fixed production context.
-The final JSON supplies the remaining windows to write. Optional reference examples in it
-illustrate detail only. Design shots for the current events.
-Deliver only the requested slots. Reserve the ending for its assigned slot.
-cast_bindings is the authoritative cast table. Name performers exactly as it
-does (role label and original name); never translate, swap or reassign them.
-director_notebook is your own memory: notes you wrote in the outline and earlier
-batches. camera_ledger is Python's count of the camera devices already filmed,
-with the overused and still unused ones. Plan against both: vary camera moves,
-shot sizes and angles across the song, and keep signature devices (POV attack,
-Dutch angle, bullet time, whip pan) for the moments your notebook reserved.
-In notebook, record camera devices used, motifs planted, payoffs still owed and
-which signature devices remain for later."""
+The supplied images and shared JSON describe fixed production context. Apply the
+outline's camera and motif notes where relevant. The final JSON supplies the only
+window to write. Optional reference examples illustrate detail only.
+Reserve the ending for its assigned slot. cast_bindings is the authoritative
+cast table. Name performers by their role label and original name. Never
+translate, swap or reassign them."""
+
 
 # Distilled from validated BANANAMV renders (Dangerous Contract, Little Boxing
 # King, Max Power, Banana Sect Abbot). Craft guidance, not an acceptance gate.
@@ -394,50 +383,27 @@ def _repair_batch_json(raw, limit=LEGACY_BATCH_SIZE):
 
 
 class _ClipStream:
-    """Consume complete clip objects from a growing formal JSON response."""
+    """Checkpoint only the first complete slot object in a formal response."""
 
-    _prefix = re.compile(r'^\s*(?:```(?:json)?\s*)?\{\s*"clips"\s*:\s*\[')
+    _prefix = re.compile(r'^\s*(?:\x60\x60\x60(?:json)?\s*)?\{\s*"clips"\s*:\s*\[\s*[{]')
 
     def __init__(self, accept):
         self.accept = accept
-        self.offset = 0
-        self.started = False
-        self.needs_comma = False
-        self.done = False
+        self.saved = False
         self.decoder = json.JSONDecoder()
 
     def feed(self, text):
-        if self.done:
+        if self.saved or '}' not in text:
             return
-        if not self.started:
-            match = self._prefix.match(text)
-            if not match:
-                return
-            self.started = True
-            self.offset = match.end()
-        while True:
-            while self.offset < len(text) and text[self.offset].isspace():
-                self.offset += 1
-            if self.offset >= len(text):
-                return
-            if text[self.offset] == ']':
-                self.done = True
-                return
-            if self.needs_comma:
-                if text[self.offset] != ',':
-                    return  # Final parser also understands historical wrapper mistakes.
-                self.offset += 1
-                self.needs_comma = False
-                continue
-            if text[self.offset] != '{' or text.rfind('}') < self.offset:
-                return
-            try:
-                slot, end = self.decoder.raw_decode(text, self.offset)
-            except json.JSONDecodeError:
-                return
-            self.accept(slot)
-            self.offset = end
-            self.needs_comma = True
+        match = self._prefix.match(text)
+        if not match:
+            return
+        try:
+            slot, _ = self.decoder.raw_decode(text, match.end() - 1)
+        except json.JSONDecodeError:
+            return
+        self.accept(slot)
+        self.saved = True
 
 
 def _recover_batch(work, label, previous_error):
@@ -603,65 +569,8 @@ def authored_beats(task):
 
 
 # Python's factual camera ledger: what the accepted shots actually filmed.
-CAMERA_TAGS = {
-    'push_in': r'push(?:es|ing)?[ -]?in|dolly in|surg(?:e|es|ing) (?:forward|toward)|clos(?:e|es|ing) in|creep(?:s|ing)? in|punch(?:es)? (?:in|toward)',
-    'pull_back': r'pull(?:s|ing)? back|dolly out|retreat|track(?:s|ing)? backward|back(?:s|ing)? away|charg(?:e|es|ing) backward',
-    'truck': r'\btruck|lateral|track(?:s|ing)? (?:alongside|beside|parallel)|slid(?:e|es|ing) sideways|races? (?:laterally|parallel)',
-    'arc': r'\borbit|\barc(?:s|ing)?\b|circl(?:e|es|ing) (?:around|the)|wraps? around|sweeps? around',
-    'crane': r'\bcrane|pedestal|boom(?:s|ing)? (?:up|down)|rises? (?:with|above|toward)|descend',
-    'whip_pan': r'whip|swish',
-    'pan_tilt': r'\bpans?\b|\btilt(?:s|ing)? (?:up|down)',
-    'dutch': r'dutch|canted|tilted horizon|\broll(?:s|ing)? (?:the|its) (?:frame|horizon)|camera rolls|tilts and rolls',
-    'handheld': r'handheld|hand-held|shak(?:e|y|ing)',
-    'static': r'locked[ -]off|static (?:frame|shot|camera)|holds? steady|fixed camera',
-    'extreme_close': r'extreme close|\becu\b|macro',
-    'close': r'(?<!extreme )close-up|(?<!extreme )close up|close two-shot|tight (?:close|shot|insert)',
-    'medium': r'\bmedium\b|mid-shot|waist',
-    'wide': r'\bwide\b|full-body|full body|establishing|long shot',
-    'low_angle': r'low[ -]angle|low \d+mm|ground[ -]level|knee[ -]height|floor[ -](?:level|height)|from below',
-    'high_angle': r'high[ -]angle|overhead|top[ -]down|bird',
-    'pov': r'\bpov\b|first[ -]person|point of view',
-    'over_shoulder': r'over[ -]the[ -]shoulder|\bots\b|behind .{0,20}shoulder',
-    'insert': r'\binsert\b',
-    'speed_ramp': r'slow motion|slow-motion|bullet time|speed ramp|freezes',
-}
-_TAG_PATTERNS = {tag: re.compile(pattern, re.I) for tag, pattern in CAMERA_TAGS.items()}
-_SIGNATURE = ('pov', 'dutch', 'speed_ramp', 'whip_pan')
-
-
-def camera_tags(text):
-    return [tag for tag, pattern in _TAG_PATTERNS.items() if pattern.search(str(text or ''))]
-
-
-def camera_ledger(accepted):
-    """Counts of camera devices across accepted shots; facts for the model, never a gate."""
-    shots = [shot for clip in accepted for shot in clip['shots']]
-    counts = {tag: 0 for tag in CAMERA_TAGS}
-    for shot in shots:
-        for tag in camera_tags(shot.get('visual')):
-            counts[tag] += 1
-    total = len(shots)
-    overused = [tag for tag, n in counts.items() if total >= 6 and n / total > 0.4
-                and tag not in ('close', 'wide', 'low_angle')]
-    return {'shots_so_far': total, 'counts': {tag: n for tag, n in counts.items() if n},
-            'overused': overused, 'unused': [tag for tag, n in counts.items() if not n],
-            'signature_used': {tag: counts[tag] for tag in _SIGNATURE if counts[tag]}}
-
-
-_NOTEBOOK_LIMIT = 600
-_NOTEBOOK_KEEP = 4
-
-
 def _note(value):
-    return re.sub(r'\s+', ' ', value).strip()[:_NOTEBOOK_LIMIT] if isinstance(value, str) else ''
-
-
-def notebook_view(state):
-    """The outline's plan plus the latest batch notes, bounded for the prompt."""
-    entries = state.get('notebook') or []
-    head = [entry for entry in entries if entry['after'] == 'outline']
-    tail = [entry for entry in entries if entry['after'] != 'outline'][-_NOTEBOOK_KEEP:]
-    return [f"{entry['after']}: {entry['text']}" for entry in head + tail]
+    return re.sub(r'\s+', ' ', value).strip()[:600] if isinstance(value, str) else ''
 
 
 def _shot_window(req, segment, window, ending):
@@ -742,7 +651,7 @@ def _batch_shots(cfg, req, segments, originals, work, rewrite, task, fingerprint
             repaired = _repair_batch_json(raw, len(payload['clip_windows']))
             if repaired is not None:
                 return repaired
-            if len(accepted) == len(segments):
+            if stream and stream.saved:
                 return {}
             raise SceneStateError(
                 f'全曲拍攝稿未完整交付，可從第 {len(accepted) + 1} 槽續跑。{error}'
@@ -798,6 +707,7 @@ def _batch_shots(cfg, req, segments, originals, work, rewrite, task, fingerprint
         'shared_setup': state['setup'],
         'cast_bindings': bindings,
         'whole_song_outline': state['beats'],
+        'outline_notes': [entry['text'] for entry in state['notebook'] if entry['after'] == 'outline'],
         'style': task['style'],
         'intensity': task['intensity'],
         'editing': task['editing'],
@@ -841,38 +751,31 @@ def _batch_shots(cfg, req, segments, originals, work, rewrite, task, fingerprint
                 for clip in recovered['clips']:
                     accept(clip)
 
-        if len(accepted) < len(segments):
-            start = len(accepted)
-            stop = len(segments)
-            windows = [_shot_window(req, seg, window, task['ending']) for window, seg in
-                       zip(task['clip_windows'][start:], segments[start:])]
-            for index, window in enumerate(windows, start):
-                if index < len(state['beat_keys']) and state['beat_keys'][index]:
-                    window['planned'] = state['beat_keys'][index]
+        while len(accepted) < len(segments):
+            index = len(accepted)
+            number = index + 1
+            window = _shot_window(req, segments[index], task['clip_windows'][index], task['ending'])
+            if index < len(state['beat_keys']) and state['beat_keys'][index]:
+                window['planned'] = state['beat_keys'][index]
             local_task = {
-                'director_notebook': notebook_view(state),
-                'camera_ledger': camera_ledger(accepted),
                 'incoming_handoff': accepted[-1]['handoff'] if accepted else '',
-                'clip_windows': windows,
+                'clip_windows': [window],
             }
-            if examples := _slot_examples(req, windows, state['setup']):
+            if examples := _slot_examples(req, [window], state['setup']):
                 local_task['reference_examples'] = examples
             if state['last_error']:
                 local_task['previous_validation_error'] = state['last_error']
             stream = _ClipStream(accept)
-            delivery = direct(_slot_system(), local_task, f'slots_{start + 1:02d}_{stop:02d}',
+            delivery = direct(_slot_system(), local_task, f'slots_{number:02d}_{number:02d}',
                               shared=shared, stream=stream)
             clips = delivery.get('clips')
             if clips is not None:
-                if not isinstance(clips, list) or len(clips) > stop - start:
-                    raise SceneStateError(f'本次只接受第 {start + 1} 至 {stop} 槽。')
-                for clip in clips[len(accepted) - start:]:
-                    accept(clip)
-            if len(accepted) < stop:
-                raise SceneStateError(f'全曲拍攝稿尚未完成。可從第 {len(accepted) + 1} 槽續跑。')
-            if note := _note(delivery.get('notebook')):
-                state['notebook'].append({'after': f'slots {start + 1}-{stop}', 'text': note})
-                save()
+                if not isinstance(clips, list) or len(clips) != 1:
+                    raise SceneStateError(f'本次只接受第 {number} 槽。')
+                if not stream.saved:
+                    accept(clips[0])
+            if len(accepted) < number:
+                raise SceneStateError(f'全曲拍攝稿尚未完成。可從第 {number} 槽續跑。')
     except (ValueError, RuntimeError) as error:
         state['last_error'] = str(error)[:1000]
         save()

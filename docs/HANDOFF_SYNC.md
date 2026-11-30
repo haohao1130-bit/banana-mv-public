@@ -36,7 +36,7 @@ python3 -m unittest discover -s tests     # PR #76 驗證 541 tests 全過
 ## 3. 35B 全曲流程（`banana_mv/whole_song.py`）
 
 1. **總綱（編劇）**：粗 cue 才跑。輸出共同設定補充 + 每段事件 + `planned` 索引鍵（activity/scene/cast/style/formation/end_state）+ `notebook`。
-2. **導演**：一次串流寫本次剩餘提示槽，完成一個槽就驗收並寫入 checkpoint。Python 組 H3 六段。
+2. **導演**：每次只請模型寫一個槽，串流收到完整的槽就驗收並寫入 checkpoint。Python 組 H3 六段。
 3. 總綱先存入有 fingerprint + content digest 的 checkpoint。截斷、取消或故障時，續跑沿用同一份總綱及已存槽，只請模型寫下個空槽以後的內容。
 4. 全曲規劃共用單一 llama-server。整份拍攝稿落盤後卸載，確認程序與顯存回收後才交給 H3。
 
@@ -64,16 +64,15 @@ python3 -m unittest discover -s tests     # PR #76 驗證 541 tests 全過
 
 ## 6. 35B 記憶與運鏡多樣性
 
-- `notebook`：35B 在總綱與每批自己寫 ≤600 字筆記，Python 存在 checkpoint，下批以 `director_notebook` 餵回（總綱筆記 + 最近 4 批）。
-- `camera_ledger`：Python 用正則標記已拍鏡頭（push_in、arc、dutch、pov、whip_pan…），≥6 鏡後佔比 >40% 列為 `overused`（close/wide/low_angle 除外），另列 `unused`、`signature_used`。目的是避免整首都中景站著拍。
-- 範例索引：`REFERENCE INDEX` 給總綱，`SHOT CRAFT` + 最多兩個已驗證範例給分批（`select_example` 用整字關鍵詞）。
+- 全曲總綱與總綱筆記在共同前綴。變動內容只帶當槽通告、當槽聲部、上一槽交棒及當槽適用的參考範例。
+- 範例索引：`REFERENCE INDEX` 給總綱。各槽依自身風格選範例（`select_example` 用整字關鍵詞）。
 
 ## 7. 35B 執行設定（`banana_mv/director35.py`）
 
 - llama-server port 8091，CPU-MoE **30 層**（預設，修復工作解析度 1.5 倍移除後依作者決定調回），32K context，MTP 開，可看圖（mmproj 是**視覺**，模型聽不到音訊）。
 - 思考時總輸出 16384，思考額度預設 4096（可選 4K/8K/12K/不限，需留 ≥4096 給正式稿）。
 - `reasoning_budget_message`：額度用完時注入收尾句，讓 35B 同一次請求交稿。舊版 llama.cpp 會忽略，退回「關思考重跑」。
-- `cache_prompt: True`（**不要改回 False**）：系統指令、參考圖與共同欄位（setup、bindings、outline、style…）固定在前，變動的 notebook、ledger、handoff 與 clip_windows 在後。跨程序續跑沿用已存稿件，KV cache 會重新建立。
+- `cache_prompt: True`（**不要改回 False**）：系統指令、參考圖與共同欄位（setup、bindings、outline、style…）固定在前，變動的當槽通告與交棒在後。跨程序續跑沿用已存稿件，KV cache 會重新建立。
 - 開思考時系統提示尾端加 `THINKING_RULE`：思考要短，不重述輸入、不在思考裡打草稿。（實測舊紀錄：思考大半在重抄全咒。）
 - 已知瓶頸：Prefill ~160 t/s（CPU 專家層），Decode ~55 t/s，MTP 命中 ~70–75%。
 
