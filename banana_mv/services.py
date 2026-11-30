@@ -270,7 +270,8 @@ def _after_thinking(text):
 
 def rewrite_local(cfg, system, parts, job_id):
     global _REWRITE_STOP
-    stopped = threading.Event()
+    runtime = cfg.get('_director35_server')
+    stopped = runtime.stopped if runtime else threading.Event()
     with _REWRITE_PROMPT_LOCK:
         _REWRITE_STOP = stopped
     try:

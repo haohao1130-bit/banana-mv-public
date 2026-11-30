@@ -11,6 +11,7 @@ import time
 import urllib.parse
 import uuid
 from http.server import ThreadingHTTPServer
+from contextlib import nullcontext
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -657,10 +658,17 @@ def worker(job, cfg, original, song, drive):
                                                   'outline_ready': outline_ready}
                     write_state(job)
 
-                plan = whole_song.ensure_whole_song_plan(
-                    cfg, job['request'], job['segments'], original, work, backend.rewrite_local,
-                    progress=report_drafts, cancelled=lambda: job['id'] in CANCEL,
-                )
+                from banana_mv import director35
+                def cancelled():
+                    return job['id'] in CANCEL
+
+                runtime = (director35.song_session(cfg, cancelled) if job['request'].get('whole_song_director')
+                           else nullcontext(cfg))
+                with runtime as song_cfg:
+                    plan = whole_song.ensure_whole_song_plan(
+                        song_cfg, job['request'], job['segments'], original, work, backend.rewrite_local,
+                        progress=report_drafts, cancelled=cancelled,
+                    )
                 if job['id'] in CANCEL:
                     job['status']='cancelled'; write_state(job); return
             elif direct_script or job['request'].get('director_schema')==6:

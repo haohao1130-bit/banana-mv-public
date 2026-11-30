@@ -36,8 +36,9 @@ python3 -m unittest discover -s tests     # PR #76 驗證 541 tests 全過
 ## 3. 35B 全曲流程（`banana_mv/whole_song.py`）
 
 1. **總綱（編劇）**：粗 cue 才跑。輸出共同設定補充 + 每段事件 + `planned` 索引鍵（activity/scene/cast/style/formation/end_state）+ `notebook`。
-2. **分批（導演）**：每批 3 段（`BATCH_SIZE`），寫 `[Shot]` 鏡頭。Python 組 H3 六段。
-3. Checkpoint 有 fingerprint + content digest，可續跑。
+2. **導演**：一次串流寫本次剩餘提示槽，完成一個槽就驗收並寫入 checkpoint。Python 組 H3 六段。
+3. 總綱先存入有 fingerprint + content digest 的 checkpoint。截斷、取消或故障時，續跑沿用同一份總綱及已存槽，只請模型寫下個空槽以後的內容。
+4. 全曲規劃共用單一 llama-server。整份拍攝稿落盤後卸載，確認程序與顯存回收後才交給 H3。
 
 **完整劇本跳過總綱**（`authored_beats`）：
 - 每段 ACT 都有 SHOT 行（`SHOT 01｜…`、`SHOT 01 | …`、`Shot 1: …`、`SHOT 01 (0.0-3.5s)`、`SHOT 01 0.0–3.2s`）就直接拿作者劇本當總綱。
@@ -72,7 +73,7 @@ python3 -m unittest discover -s tests     # PR #76 驗證 541 tests 全過
 - llama-server port 8091，CPU-MoE **30 層**（預設，修復工作解析度 1.5 倍移除後依作者決定調回），32K context，MTP 開，可看圖（mmproj 是**視覺**，模型聽不到音訊）。
 - 思考時總輸出 16384，思考額度預設 4096（可選 4K/8K/12K/不限，需留 ≥4096 給正式稿）。
 - `reasoning_budget_message`：額度用完時注入收尾句，讓 35B 同一次請求交稿。舊版 llama.cpp 會忽略，退回「關思考重跑」。
-- `cache_prompt: True`（**不要改回 False**）：後續批次與重試沿用共同前綴。分批 payload 順序是刻意的：不變欄位（setup、bindings、outline、style…）在前，會變的（notebook、ledger、handoff、clip_windows）在後。
+- `cache_prompt: True`（**不要改回 False**）：系統指令、參考圖與共同欄位（setup、bindings、outline、style…）固定在前，變動的 notebook、ledger、handoff 與 clip_windows 在後。跨程序續跑沿用已存稿件，KV cache 會重新建立。
 - 開思考時系統提示尾端加 `THINKING_RULE`：思考要短，不重述輸入、不在思考裡打草稿。（實測舊紀錄：思考大半在重抄全咒。）
 - 已知瓶頸：Prefill ~160 t/s（CPU 專家層），Decode ~55 t/s，MTP 命中 ~70–75%。
 
