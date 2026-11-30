@@ -69,7 +69,7 @@ python3 -m unittest discover -s tests     # 目前 536 tests 全過
 
 ## 7. 35B 執行設定（`banana_mv/director35.py`）
 
-- llama-server port 8091，CPU-MoE **32 層**（預設；29 層與 30 層在五張參考圖時曾爆顯存，32 層實機實測降速不明顯），32K context，MTP 開，可看圖（mmproj 是**視覺**，模型聽不到音訊）。
+- llama-server port 8091，CPU-MoE **30 層**（預設，修復工作解析度 1.5 倍移除後依作者決定調回），32K context，MTP 開，可看圖（mmproj 是**視覺**，模型聽不到音訊）。
 - 思考時總輸出 16384，思考額度預設 4096（可選 4K/8K/12K/不限，需留 ≥4096 給正式稿）。
 - `reasoning_budget_message`：額度用完時注入收尾句，讓 35B 同一次請求交稿。舊版 llama.cpp 會忽略，退回「關思考重跑」。
 - `cache_prompt: True`（**不要改回 False**）：後續批次與重試沿用共同前綴。分批 payload 順序是刻意的：不變欄位（setup、bindings、outline、style…）在前，會變的（notebook、ledger、handoff、clip_windows）在後。
