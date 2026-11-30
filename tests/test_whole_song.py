@@ -354,6 +354,37 @@ class WholeSongTests(TestCase):
         self.assertEqual(seen, ['outline', list(range(1, 15)), list(range(9, 15))])
         self.assertIn('Handheld shot 7', plan['segments'][6]['event'])
 
+    def test_35b_resumes_after_clean_eos_with_only_the_first_clip(self):
+        req = {'whole_song_director': True, 'director_engine': '35b'}
+        slots = segments(204.84, 15)
+        for seg in slots:
+            seg.update(song_seconds=204.84, segment_count=14)
+        clips = [{'index': i, 'handoff': f'Position {i}',
+                  'shots': [{'at': 0, 'mode': 'story', 'visual': f'Shot {i}.'}]}
+                 for i in range(1, 15)]
+        calls = []
+
+        def rewrite(cfg, system, parts, call_id):
+            payload = json.loads(parts[-1 if calls else 0][1])
+            indices = [window['index'] for window in payload['clip_windows']]
+            calls.append(indices)
+            if len(calls) == 1:
+                return {'beats': [{'index': i, 'event': f'Beat {i}'} for i in indices]}
+            self.assertEqual(payload['required_clip_indices'], indices)
+            if len(calls) == 2:
+                draft = json.dumps({'clips': clips[:1]})
+            else:
+                self.assertTrue((self.work/'seg_01.json').is_file())
+                self.assertEqual(payload['incoming_handoff'], 'Position 1')
+                self.assertIn('提早交稿', payload['previous_validation_error'])
+                draft = json.dumps({'clips': clips[1:]})
+            cfg['_director35_draft_progress'](draft)
+            return draft
+
+        plan = whole_song.ensure_whole_song_plan(self.cfg, req, slots, self.images, self.work, rewrite)
+        self.assertEqual(len(plan['segments']), 14)
+        self.assertEqual(calls, [list(range(1, 15)), list(range(1, 15)), list(range(2, 15))])
+
     def test_35b_recovers_last_clip_written_outside_the_array(self):
         clips = [{'index': i, 'handoff': f'Position {i}',
                   'shots': [{'at': 0, 'mode': 'story', 'visual': f'Shot {i}.'}]}
