@@ -12,6 +12,40 @@ class WholeSongTests(TestCase):
     setUp = test_plan_review.PlanReviewTests.setUp
     plan = test_plan_review.PlanReviewTests.plan
 
+    def test_outline_deduplicates_timed_brief_without_losing_global_notes(self):
+        brief = ('全片採用紅色逆光。\n'
+                 'ACT 01｜00:00.000–00:15.000\nS1 重踏。\n'
+                 'ACT 02｜00:15.000–00:30.000\nS2 轉身。\n'
+                 '一、全片規則\n禁止角色分身。')
+        fixed, chapters = whole_song.parse_timed_source(brief)
+        task = {'brief': brief, 'music': {}, 'author_setup': 'S1 與 S2',
+                'clip_windows': [{'source_notes': [chapter]} for chapter in chapters]}
+        result = whole_song._outline_task(task)
+        self.assertEqual(result['brief'], fixed)
+        self.assertIn('全片採用紅色逆光。', result['brief'])
+        self.assertIn('禁止角色分身。', result['brief'])
+        self.assertNotIn('S1 重踏。', result['brief'])
+        self.assertEqual(result['clip_windows'], task['clip_windows'])
+        self.assertEqual(json.dumps(result, ensure_ascii=False).count('S1 重踏。'), 1)
+        self.assertEqual(task['brief'], brief)
+
+    def test_outline_keeps_rough_brief_and_incomplete_mapping(self):
+        brief = '五人爭奪舞台，最後一起定格。'
+        task = {'brief': brief, 'music': {}, 'clip_windows': [{'source_notes': []}]}
+        self.assertEqual(whole_song._outline_task(task)['brief'], brief)
+        timed = 'ACT 01｜00:00.000–00:15.000\nS1 重踏。\nACT 02｜00:15.000–00:30.000\nS2 轉身。'
+        _, chapters = whole_song.parse_timed_source(timed)
+        task = {'brief': timed, 'music': {}, 'clip_windows': [{'source_notes': chapters[:1]}]}
+        self.assertEqual(whole_song._outline_task(task)['brief'], timed)
+
+    def test_outline_dedup_does_not_change_shot_skip_detection(self):
+        brief = 'ACT 01｜00:00.000–00:15.000\nS1 重踏。\nSHOT 01｜低角度追拍'
+        _, chapters = whole_song.parse_timed_source(brief)
+        task = {'brief': brief, 'music': {}, 'clip_windows': [{'source_notes': chapters}]}
+        self.assertIsNotNone(whole_song.authored_beats(task))
+        result = whole_song._outline_task(task)
+        self.assertEqual(whole_song.authored_beats(result), whole_song.authored_beats(task))
+
     def test_authored_cast_is_in_h3_definitions_with_shifted_continuation_refs(self):
         setup = '\n'.join((
             '<Picture 1> = S1 = Vocalist',
@@ -151,6 +185,8 @@ class WholeSongTests(TestCase):
         self.assertEqual(task['clip_windows'][-1]['end'], total)
         self.assertEqual(task['clip_windows'][1]['source_notes'][0]['start'], 9.0)
         self.assertEqual(task['clip_windows'][1]['source_notes'][0]['end'], 13.0)
+        self.assertEqual(task['brief'], '')
+        self.assertEqual(task['clip_windows'][1]['source_notes'][0]['actions'], ['兩位舞者交換位置。'])
         # The outline leaves shot timing to later passes: no per-beat arrays.
         self.assertNotIn('transient_candidates_s', task['music'])
         self.assertNotIn('predicted_downbeats_s', task['music'])

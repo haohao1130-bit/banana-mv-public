@@ -443,13 +443,22 @@ _KEY_LIMIT = 400
 
 
 def _outline_task(task):
-    """The outline's view of the commission, without per-beat timing arrays."""
+    """Remove duplicate timed prose and shot-only timing from the outline input."""
     music = {key: value for key, value in task['music'].items() if key not in _OUTLINE_DROP}
     music['time_basis'] = ('Window boundaries, source notes, SRT, and global music cues are song-relative. '
                            'Section times within each window are clip-relative.')
-    return {**task, 'music': music,
-            'clip_windows': [{key: value for key, value in window.items() if key not in _OUTLINE_DROP}
-                             for window in task['clip_windows']]}
+    windows = [{key: value for key, value in window.items() if key not in _OUTLINE_DROP}
+               for window in task['clip_windows']]
+    brief = task['brief']
+    assigned = [chapter for window in windows for chapter in window.get('source_notes', [])]
+    if assigned:
+        timed = parse_timed_source(brief)
+        # The parser's first result is the unscoped text. Only replace the full
+        # brief if every parsed chapter is represented in the mapped windows.
+        # For an unusual incomplete mapping, preserve the authoritative source.
+        if timed is not None and all(chapter in assigned for chapter in timed[1]):
+            brief = timed[0]
+    return {**task, 'brief': brief, 'music': music, 'clip_windows': windows}
 
 
 def _beat_keys(beat, req, count):
