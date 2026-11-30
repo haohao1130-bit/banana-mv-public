@@ -295,7 +295,7 @@ def direct_script_prompt(req, segment, picture_count, tail):
     return normalize_mv_prompt(prompt, picture_count + int(bool(tail)))
 
 
-def _subject_definitions(setup):
+def _cast_reference_table(setup):
     # Only explicit role bindings describe characters. A scene or prop image
     # belongs to its own shot instructions.
     pictures_by_role = {}
@@ -314,13 +314,79 @@ def _subject_definitions(setup):
     for role, picture in role_pictures(setup).items():
         pictures_by_role.setdefault(role, {picture: None})
 
+    return pictures_by_role, names
+
+
+# The director writes original-image ordinals, not H3's shifted ordinals.
+# Normalize both native tags and the bare English form seen in 35B shot rows.
+_PICTURE_TAG = re.compile(
+    r'<\s*(?:Picture|Image)\s*(\d+)\s*>|'
+    r'(?<![A-Za-z0-9_<])Picture[ \t]+(\d+)(?![A-Za-z0-9_>])', re.I)
+_SHOT_PREFIX = re.compile(
+    r'^\s*\[Shot\s+\d+\]\s*(?:At\s+\d{1,3}:\d{2}(?:\.\d+)?\s*[,，:：]\s*)?', re.I)
+_ROLE_TOKEN = re.compile(r'(?<![A-Za-z0-9_<])S([1-9]\d*)(?![A-Za-z0-9_])', re.I)
+_PICTURE_LIST = r'<Picture \d+>(?:\s*(?:[,，、/&]|and\b|與|及)\s*<Picture \d+>)*'
+
+
+def _original_picture_tags(text, count):
+    text = map_image_mentions(text, count)
+    return _PICTURE_TAG.sub(lambda m: f'<Picture {int(m[1] or m[2])}>', text)
+
+
+def _compile_shot_field(text, pictures_by_role, names, count):
+    """Canonicalize explicit cast references, not the director's action prose."""
+    while match := _SHOT_PREFIX.match(text):
+        text = text[match.end():]
+    text = _original_picture_tags(text, count)
+    # Only unambiguous authored aliases can resolve a contradictory label.
+    owners = {}
+    for role, aliases in names.items():
+        for alias in aliases:
+            owners.setdefault(alias, set()).add(role)
+    aliases = {name: next(iter(roles)) for name, roles in owners.items() if len(roles) == 1}
+    unique_names = {role: [name for name, owner in aliases.items() if owner == role]
+                    for role in pictures_by_role}
+    text = fix_cast_labels(text, unique_names)
+    if aliases:
+        alias_pattern = '|'.join(re.escape(name) for name in sorted(aliases, key=len, reverse=True))
+        text = re.sub(r'(?<![A-Za-z0-9_<])[Ss][1-9]\d*(\s*)(' + alias_pattern + r')(?![A-Za-z0-9_])',
+                      lambda m: aliases[m[2]] + m[1] + m[2], text)
+
+    # Repair only an explicit actor-to-picture association. A separate prop,
+    # location, or another character in the same shot keeps its own reference.
+    for role, allowed in pictures_by_role.items():
+        actor_names = sorted(unique_names.get(role, ()), key=len, reverse=True)
+        role_pattern = r'(?<![A-Za-z0-9_<])' + re.escape(role) + r'(?![A-Za-z0-9_])'
+        subject_pattern = r'<Subject\s+' + re.escape(role[1:]) + r'>'
+        actor = '(?:' + role_pattern + '|' + subject_pattern + ')'
+        if actor_names:
+            name_pattern = '(?:' + '|'.join(map(re.escape, actor_names)) + ')'
+            actor = ('(?:' + actor + r'(?:\s*' + name_pattern + r'|\s*[（(]\s*'
+                     + name_pattern + r'\s*[）)])?|' + name_pattern + ')')
+        pattern = re.compile(r'(' + actor + r'\s*(?:[（(]\s*|[=＝:：]\s*))('
+                             + _PICTURE_LIST + r')(?=\s*(?:[）)]|[，,。；;]|$))')
+
+        def repair(match):
+            refs = re.findall(r'<Picture \d+>', match[2])
+            return match[1] + (match[2] if all(ref in allowed for ref in refs)
+                               else ', '.join(allowed))
+
+        text = pattern.sub(repair, text)
+    text = _ROLE_TOKEN.sub(
+        lambda m: f'<Subject {m[1]}>' if ('S' + m[1]) in pictures_by_role else m[0],
+        text)
+    return normalize_mv_prompt(text, count) if text.strip() else text
+
+
+def _subject_definitions(setup, table=None):
+    pictures_by_role, names = table if table is not None else _cast_reference_table(setup)
     lines = [CAST_CONTINUITY]
     if pictures_by_role:
         lines.append('Apply these authored character references in every shot. Shot directions determine visibility and current appearance.')
     for role, pictures in pictures_by_role.items():
         aliases = ', '.join(names.get(role, ()))
         label = f'{role} ({aliases})' if aliases else role
-        lines.append(f'{label}: {", ".join(pictures)}.')
+        lines.append(f'<Subject {role[1:]}> — {label}: {", ".join(pictures)}.')
     return '\n'.join(lines)
 
 
@@ -330,9 +396,19 @@ def h3_prompt(req, segment, picture_count, tail):
     setup = segment.get('fixed_reference_settings', '')
     audio = '<Audio 1>: fully_copy. Preserve the supplied source track and its timing.'
     definitions = 'Apply the original-picture bindings and current appearance stated in each shot.'
+    shots = row['shots']
     if req.get('whole_song_director'):
-        definitions = _subject_definitions(setup)
-    body = shot_text(row['shots'], overlap, include_bindings=True)
+        # Compile a copy, leaving the saved director plan and its digest intact.
+        setup = _original_picture_tags(setup, picture_count)
+        if setup.strip():
+            setup = normalize_mv_prompt(setup, picture_count)
+        table = _cast_reference_table(setup)
+        definitions = _subject_definitions(setup, table)
+        shots = [dict(shot, **{
+            key: _compile_shot_field(shot.get(key, ''), *table, picture_count)
+            for key in ('bindings', 'visual')
+        }) for shot in shots]
+    body = shot_text(shots, overlap, include_bindings=True)
     values = [definitions, setup or 'Follow the assigned shots in order.',
               ('Preserve assigned reference facial identity. ' if req.get('face_identity', True) else '') + audio,
               body, audio + ' ' + OUTPUT_POLICY,

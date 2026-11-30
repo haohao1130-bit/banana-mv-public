@@ -70,8 +70,59 @@ class WholeSongTests(TestCase):
         self.assertNotIn('<Picture 6>', definitions)
         self.assertIn('one physical instance', definitions)
         self.assertIn('explicitly scripted doubles', definitions)
-        self.assertIn('[Shot 2] At 00:02.000, Close-up of S3.', prompt)
+        self.assertIn('[Shot 2] At 00:02.000, Close-up of <Subject 3>.', prompt)
         self.assertNotIn('one physical instance', whole_song.h3_prompt({}, segment, 5, False))
+
+    def test_whole_song_compiles_five_cast_rows_after_handoff(self):
+        names = ('蕉大師', '蕉彌', '西索', '酷洛洛', '小語')
+        setup = '\n'.join(f'<Picture {i}> = S{i} = {name}'
+                          for i, name in enumerate(names, 1))
+        shots = [{'frame': (i - 1) * 48, 'bindings': f'S{i}{name}（Picture {i}）',
+                  'visual': f'[Shot {i}] S{i} 轉身，鏡頭低機位追拍。'}
+                 for i, name in enumerate(names, 1)]
+        segment = {'start': 15, 'seconds': 15, 'handoff_overlap_frames': 5,
+                   'fixed_reference_settings': setup, 'director_plan': {'shots': shots}}
+        req = {'whole_song_director': True}
+        saved = json.dumps(segment, ensure_ascii=False)
+        for tail, offset in ((False, 0), (True, 1)):
+            with self.subTest(tail=tail):
+                prompt = whole_song.h3_prompt(req, segment, 5, tail)
+                definitions, body = prompt.split('\n\ndetailed_description:', 1)
+                for i, name in enumerate(names, 1):
+                    self.assertIn(f'<Subject {i}> — S{i} ({name}): <Picture {i+offset}>.', definitions)
+                    self.assertIn(
+                        f'<Subject {i}>{name}（<Picture {i+offset}>） <Subject {i}> 轉身', body)
+                self.assertEqual(body.count('[Shot '), 5 + offset)
+                self.assertEqual(json.dumps(segment, ensure_ascii=False), saved)
+                if tail:
+                    self.assertIn('[Shot 2] At 00:00.208,', body)
+
+    def test_whole_song_repairs_explicit_mismatch_without_touching_props_or_wardrobe(self):
+        setup = ('<Picture 1> = S1 = 主唱\n'
+                 '<Picture 2> and <Picture 3> = S4 = 舞者\n'
+                 '<Picture 4> = 舞台')
+        shots = [{'frame': 0, 'bindings': 'S1主唱（Picture 2）；S4舞者（Picture 3）',
+                  'visual': '[Shot 8] At 00:00.000, S4 換上紅色外套，S1 回頭。'
+                            '以 Picture 4 為舞台參考。'},
+                 {'frame': 48, 'bindings': 'S1（<Picture 3>）；S4（Picture 1）',
+                  'visual': '[Shot 9] 低機位跟拍 S4，S9 在背景。'}]
+        segment = {'start': 15, 'seconds': 15, 'fixed_reference_settings': setup,
+                   'director_plan': {'shots': shots}}
+        prompt = whole_song.h3_prompt({'whole_song_director': True}, segment, 4, True)
+        body = prompt.split('\n\ndetailed_description:', 1)[1]
+        self.assertIn('<Subject 1>主唱（<Picture 2>）', body)
+        self.assertIn('<Subject 4>舞者（<Picture 4>）', body)
+        self.assertIn('<Subject 1>（<Picture 2>）', body)
+        self.assertIn('<Subject 4>（<Picture 3>, <Picture 4>）', body)
+        self.assertIn('<Subject 4> 換上紅色外套，<Subject 1> 回頭。', body)
+        self.assertIn('以 <Picture 5> 為舞台參考。', body)
+        self.assertIn('S9 在背景。', body)
+        self.assertEqual(body.count('[Shot '), 2)
+        self.assertNotIn('[Shot 8]', body)
+        self.assertNotIn('[Shot 9]', body)
+        shots[0]['visual'] = '追拍 Picture 5'
+        with self.assertRaises(ValueError):
+            whole_song.h3_prompt({'whole_song_director': True}, segment, 4, True)
 
     def test_single_call_from_audio_through_review_to_h3(self):
         self.job['request'].update(
