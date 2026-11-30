@@ -1,6 +1,6 @@
 # BANANAMV 同步交接檔（給接手的 AI）
 
-更新：2026-11-29（Asia/Taipei）
+更新：2026-11-30（Asia/Taipei）
 **動手前先讀完這份。這裡列的設計都是作者確認過、有測試保護的；看起來「怪」的地方多半是刻意的。**
 
 ---
@@ -13,7 +13,7 @@
 | `main` | `bfcb812` | 線上版／Colab，**只有 9B** | **不要動**。線上跑不動 35B |
 
 - 作者說「改本機版就好」＝只改 `experiment/rtx5070-480p-local`。
-- 流程：開新分支 → PR 進 `experiment/rtx5070-480p-local` → **作者明說「合併」才合併**。
+- 流程：開新分支 → PR 進 `experiment/rtx5070-480p-local` → **驗證通過，且符合 GitHub 分支要求後，自動合併**。
 - 每次推送／合併都要回報各分支的 commit hash。
 - 不要從舊版號（如 `0233aae`、`7446ac510`）開分支；一律從遠端 `experiment/rtx5070-480p-local` 最新 commit 開。
 - 合併後順手在下方「合併紀錄」補一行（PR 編號 + 合併後版號）。
@@ -21,7 +21,7 @@
 ## 1. 測試
 
 ```
-python3 -m unittest discover -s tests     # 目前 536 tests 全過
+python3 -m unittest discover -s tests     # PR #76 驗證 541 tests 全過
 ```
 - `tests/check_ui.cjs` 第一個 assert（Pass 2 sparse default）是**已知的舊失敗**，與後續改動無關，不要為了它亂改前端。
 - 改完一定跑全套；不准刪測試或放寬斷言來「修好」測試，除非行為是刻意改變並在 PR 說明。
@@ -90,7 +90,7 @@ python3 -m unittest discover -s tests     # 目前 536 tests 全過
 ## 10. 禁止事項速查
 
 - ❌ 動 `main`。
-- ❌ 沒聽到「合併」就合併。
+- ❌ 驗證未通過或 GitHub 分支要求未滿足時合併。
 - ❌ 寫死 S1/S2、兩人、特定角色或特定 MV 的條款。
 - ❌ 讓模型改寫或重新定義作者的角色綁定。
 - ❌ 完整劇本又跑總綱，或讓總綱 setup 疊在作者設定上。
@@ -102,6 +102,7 @@ python3 -m unittest discover -s tests     # 目前 536 tests 全過
 
 | PR | 合併後版號 | 內容 |
 |---|---|---|
+| #76 | `dd64fac` | 5070 本機版 35B CPU-MoE 預設調回 30 層，同步 API 與前端缺省值 |
 | #74 | `c86b8ac` | 完全移除修復解析度 1.5 倍（spatial_scale）：網頁選項、後端參數與測試；1280×720 修復單步約 2500 秒，本機顯卡無法負擔 |
 | #73 | `d983d87` | 回爐 workflow.json 改為明確 UTF-8（修正 cp950 無法寫入「・」）；新增 write_text 編碼守門測試 |
 | #71 | `be1f005` | 修復 Pass 2 空間縮放 1.5 開關（預設 1.0）；網頁勾選；預設改為 480P / 15 秒 / 10 步；修好 check_ui 測試 |
