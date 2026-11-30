@@ -48,7 +48,7 @@ Write concrete framing, blocking, action, reaction and outcome, ready to film.
 No notes for a downstream writer, no commentary, no extra JSON fields required."""
 
 
-BATCH_SIZE = 3
+LEGACY_BATCH_SIZE = 3
 CAST_CONTINUITY = (
     'Use one physical instance of each established character within a continuous scene. '
     'Multiple references assigned to the same character describe that same person. '
@@ -95,12 +95,15 @@ OUTLINE_SYSTEM = """你是 BANANAMV 的編劇。你只寫「共同設定」與�
 參考索引：BANANAMV 有一份實拍驗證過的範例索引，列在 REFERENCE INDEX。不要盲猜拍法：段落的活動或曲風符合某一列時，把該列的關鍵字寫進 style（例如詠春對打寫「wing chun push hands」），Python 會在導演階段調出那份範例。沒有相符的就留空，導演會依通則寫。"""
 
 SLOT_SYSTEM = """Write shots only for the supplied clip_windows. Return one JSON object:
-{"notebook":"your own notes for the later batches (under 600 characters)",
- "clips":[{"index":<slot index>,"handoff":"concise visible state at the cut out",
+{"clips":[{"index":<slot index>,"handoff":"concise visible state at the cut out",
  "shots":[{"at":0,"mode":"story",
  "picture_bindings":"identity or current appearance unique to this shot",
- "visual":"finished English H3 camera prose"}]}]}
-Follow the whole-song outline and this batch's source notes. Shared setup applies
+ "visual":"finished English H3 camera prose"}]}],
+ "notebook":"your own continuity notes for a possible resume (under 600 characters)"}
+Write the clips array first. Finish each clip object in order before starting the next.
+For each subsequent clip, continue the physical state established in your preceding
+clip. Complete the requested windows within the available output budget.
+Follow the whole-song outline and the requested windows' source notes. Shared setup applies
 throughout. Use original picture numbers. Fill only the requested one-based
 slots in order, with a shot at 0 in each. at is clip-local and must increase
 strictly below each window's duration; place no new shot at the endpoint.
@@ -120,7 +123,10 @@ reveal. Vary shot count by action, preserving deliberate long takes.
 Use measured or predicted music features as clues. Honor explicit SRT times and
 roles. Do not copy lyrics, recite them, or add subtitles. Untagged time does not
 imply silence. Do not invent heard sounds or new picture references.
-Deliver only this batch. Reserve the ending for its assigned slot.
+The supplied images and shared JSON describe fixed production context.
+The final JSON supplies the remaining windows to write. Optional reference examples in it
+illustrate detail only. Design shots for the current events.
+Deliver only the requested slots. Reserve the ending for its assigned slot.
 cast_bindings is the authoritative cast table. Name performers exactly as it
 does (role label and original name); never translate, swap or reassign them.
 director_notebook is your own memory: notes you wrote in the outline and earlier
@@ -128,7 +134,7 @@ batches. camera_ledger is Python's count of the camera devices already filmed,
 with the overused and still unused ones. Plan against both: vary camera moves,
 shot sizes and angles across the song, and keep signature devices (POV attack,
 Dutch angle, bullet time, whip pan) for the moments your notebook reserved.
-In notebook, record what this batch used, motifs planted, payoffs still owed and
+In notebook, record camera devices used, motifs planted, payoffs still owed and
 which signature devices remain for later."""
 
 # Distilled from validated BANANAMV renders (Dangerous Contract, Little Boxing
@@ -156,8 +162,8 @@ SHOT_CRAFT = """SHOT CRAFT for each visual:
 _MAX_EXAMPLES = 2
 
 
-def _slot_system(req, windows, setup):
-    """Shot-writing system with craft guidance and up to two validated examples."""
+def _slot_examples(req, windows, setup):
+    """Select up to two references for this batch, outside the fixed prefix."""
     from banana_mv.director_examples import example_prompt, select_example
     fallback = req.get('director', 'auto')
     chosen, examples = set(), []
@@ -172,12 +178,12 @@ def _slot_system(req, windows, setup):
             continue
         chosen.add(item['source'])
         examples.append(example_prompt(mode, style))
-    if examples:
-        examples.insert(0, 'The reference examples below were retrieved from the validated BANANAMV index '
-                           "for these windows' planned style. Use them for the level of detail instead "
-                           'of guessing, but design your own shots for the current events.')
+    return examples
+
+
+def _slot_system():
     return '\n\n'.join([SLOT_SYSTEM + '\nSupported modes: ' + ', '.join(MODES),
-                         CAST_CONTINUITY, SHOT_CRAFT, *examples])
+                         CAST_CONTINUITY, SHOT_CRAFT])
 
 
 def _visual(value, label, req, count, required=True):
@@ -355,7 +361,7 @@ def h3_prompt(req, segment, picture_count, tail):
     return normalize_mv_prompt(prompt, picture_count + int(bool(tail)))
 
 
-def _repair_batch_json(raw):
+def _repair_batch_json(raw, limit=LEGACY_BATCH_SIZE):
     """Repair known wrapper mistakes at parser-confirmed clip boundaries."""
     source = re.sub(r'^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$', '', raw.strip(), flags=re.I)
     repairs = 0
@@ -368,14 +374,14 @@ def _repair_batch_json(raw):
                 prefix = parse_object(source[:pos])
                 if set(prefix) == {'clips', 'index', 'handoff', 'shots'}:
                     clips = prefix.pop('clips')
-                    if (isinstance(clips, list) and 0 < len(clips) < BATCH_SIZE
+                    if (isinstance(clips, list) and 0 < len(clips) < limit
                             and isinstance(clips[-1], dict)
                             and type(clips[-1].get('index')) is int
                             and type(prefix['index']) is int
                             and prefix['index'] == clips[-1]['index'] + 1):
                         return {'clips': [*clips, prefix]}
                 return None
-            if (repairs >= BATCH_SIZE - 1 or error.msg != "Expecting ',' delimiter"
+            if (repairs >= limit - 1 or error.msg != "Expecting ',' delimiter"
                     or not re.search(r'\]\s*\}\s*$', source[:pos])
                     or not re.match(r'\}\s*,\s*\{\s*"index"\s*:', source[pos:])):
                 return None
@@ -385,6 +391,53 @@ def _repair_batch_json(raw):
             if repairs and isinstance(parsed, dict) and list(parsed) == ['clips']:
                 return parse_object(source)
             return None
+
+
+class _ClipStream:
+    """Consume complete clip objects from a growing formal JSON response."""
+
+    _prefix = re.compile(r'^\s*(?:```(?:json)?\s*)?\{\s*"clips"\s*:\s*\[')
+
+    def __init__(self, accept):
+        self.accept = accept
+        self.offset = 0
+        self.started = False
+        self.needs_comma = False
+        self.done = False
+        self.decoder = json.JSONDecoder()
+
+    def feed(self, text):
+        if self.done:
+            return
+        if not self.started:
+            match = self._prefix.match(text)
+            if not match:
+                return
+            self.started = True
+            self.offset = match.end()
+        while True:
+            while self.offset < len(text) and text[self.offset].isspace():
+                self.offset += 1
+            if self.offset >= len(text):
+                return
+            if text[self.offset] == ']':
+                self.done = True
+                return
+            if self.needs_comma:
+                if text[self.offset] != ',':
+                    return  # Final parser also understands historical wrapper mistakes.
+                self.offset += 1
+                self.needs_comma = False
+                continue
+            if text[self.offset] != '{' or text.rfind('}') < self.offset:
+                return
+            try:
+                slot, end = self.decoder.raw_decode(text, self.offset)
+            except json.JSONDecodeError:
+                return
+            self.accept(slot)
+            self.offset = end
+            self.needs_comma = True
 
 
 def _recover_batch(work, label, previous_error):
@@ -667,21 +720,33 @@ def _batch_shots(cfg, req, segments, originals, work, rewrite, task, fingerprint
         if progress:
             progress(len(accepted), len(segments), bool(state['beats']))
 
-    def direct(system, payload, label, *, batch=False):
+    def direct(system, payload, label, *, shared=None, stream=None):
         if cancelled and cancelled():
             raise InterruptedError('已停止 35B 全曲導演。')
         call_id = uuid.uuid4().hex[:8]
-        parts = [('text', json.dumps(payload, ensure_ascii=False, separators=(',', ':')))] + pictures
-        raw = rewrite(cfg, system, parts, call_id)
+        batch_part = ('text', json.dumps(payload, ensure_ascii=False, separators=(',', ':')))
+        parts = [*pictures, shared, batch_part] if shared else [batch_part, *pictures]
+        active_cfg = dict(cfg, _director35_draft_progress=stream.feed) if stream else cfg
+        raw = rewrite(active_cfg, system, parts, call_id)
         (work / f'whole_song_{label}_{call_id}_raw.txt').write_text(str(raw), encoding='utf-8')
-        try:
+        if not shared or not isinstance(raw, str):
             return parse_object(raw)
-        except SceneStateError as error:
-            if batch and isinstance(raw, str) and error.errors[0]['code'] == 'invalid_json':
-                repaired = _repair_batch_json(raw)
-                if repaired is not None:
-                    return repaired
-            raise
+        # A streamed slot counts only after its object has actually closed.
+        # The generic parser repairs missing EOF braces, which could turn a
+        # mid-slot truncation into an apparently complete shot list.
+        source = re.sub(r'^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$',
+                        '', raw.strip(), flags=re.I)
+        try:
+            return parse_object(json.loads(source))
+        except json.JSONDecodeError as error:
+            repaired = _repair_batch_json(raw, len(payload['clip_windows']))
+            if repaired is not None:
+                return repaired
+            if len(accepted) == len(segments):
+                return {}
+            raise SceneStateError(
+                f'全曲拍攝稿未完整交付，可從第 {len(accepted) + 1} 槽續跑。{error}'
+            ) from error
 
     if progress:
         progress(len(accepted), len(segments), bool(state['beats']))
@@ -729,71 +794,90 @@ def _batch_shots(cfg, req, segments, originals, work, rewrite, task, fingerprint
             state['notebook'].append({'after': 'outline', 'text': _note(outline.get('notebook'))})
         save()
 
-    while len(accepted) < len(segments):
-        start = len(accepted)
-        stop = min(start + BATCH_SIZE, len(segments))
-        # Fields identical for every batch come first so llama.cpp's prompt cache
-        # can reuse them; per-batch memory and windows come last.
-        local_task = {
-            'shared_setup': state['setup'],
-            'cast_bindings': bindings,
-            'whole_song_outline': state['beats'],
-            'style': task['style'],
-            'intensity': task['intensity'],
-            'editing': task['editing'],
-            'predicted_bpm': task['music']['predicted_bpm'],
-            'director_notebook': notebook_view(state),
-            'camera_ledger': camera_ledger(accepted),
-            'incoming_handoff': accepted[-1]['handoff'] if accepted else '',
-            'clip_windows': [_shot_window(req, seg, window, task['ending']) for window, seg in
-                             zip(task['clip_windows'][start:stop], segments[start:stop])],
-        }
-        for offset, window in enumerate(local_task['clip_windows']):
-            keys = state['beat_keys'][start + offset] if start + offset < len(state['beat_keys']) else {}
-            if keys:
-                window['planned'] = keys
-        if state['last_error']:
-            local_task['previous_validation_error'] = state['last_error']
-        try:
-            if cancelled and cancelled():
-                raise InterruptedError('已停止 35B 全曲導演。')
-            label = f'slots_{start + 1:02d}_{stop:02d}'
-            delivery = _recover_batch(work, label, state['last_error'])
-            if delivery is None:
-                delivery = direct(_slot_system(req, local_task['clip_windows'], state['setup']),
-                                  local_task, label, batch=True)
+    shared_payload = {
+        'shared_setup': state['setup'],
+        'cast_bindings': bindings,
+        'whole_song_outline': state['beats'],
+        'style': task['style'],
+        'intensity': task['intensity'],
+        'editing': task['editing'],
+        'predicted_bpm': task['music']['predicted_bpm'],
+    }
+    shared = ('text', json.dumps(shared_payload, ensure_ascii=False, separators=(',', ':')))
+    def accept(clip):
+        if cancelled and cancelled():
+            raise InterruptedError('已停止 35B 全曲導演。')
+        number = len(accepted) + 1
+        if (number > len(segments) or not isinstance(clip, dict)
+                or type(clip.get('index')) is not int or clip['index'] != number):
+            raise SceneStateError(f'全曲拍攝稿第 {number} 槽的編號缺漏、重複或順序錯誤。')
+        seg = segments[number - 1]
+        seconds = task['clip_windows'][number - 1]['duration']
+        local = _shot_rows(clip.get('shots'), req, count, seconds, f'第 {number} 槽')
+        for shot in local:
+            for key in ('visual', 'bindings', 'continuation'):
+                if isinstance(shot.get(key), str):
+                    shot[key] = fix_cast_labels(shot[key], names, pictures_by_name)
+        handoff = _visual(clip.get('handoff'), 'handoff', req, count)
+        if len(handoff) > 1000:
+            raise SceneStateError(f'第 {number} 槽的交接摘要超過 1000 字元。')
+        shots = [dict(shot, frame=shot['frame'] + seg['start_frame']) for shot in local]
+        row, = slice_shots(shots, [seg])
+        h3_prompt(req, {**seg, 'director_plan': row,
+                        'fixed_reference_settings': state['setup']}, count, None)
+        accepted.append({'shots': shots, 'handoff': handoff})
+        state['last_error'] = ''
+        save()
+
+    try:
+        if len(accepted) < len(segments):
+            # An interrupted project from the fixed three-slot writer can still
+            # recover its saved malformed wrapper without another model call.
+            start = len(accepted)
+            legacy_stop = min(start + LEGACY_BATCH_SIZE, len(segments))
+            recovered = _recover_batch(work, f'slots_{start + 1:02d}_{legacy_stop:02d}',
+                                       state['last_error'])
+            if recovered:
+                for clip in recovered['clips']:
+                    accept(clip)
+
+        if len(accepted) < len(segments):
+            start = len(accepted)
+            stop = len(segments)
+            windows = [_shot_window(req, seg, window, task['ending']) for window, seg in
+                       zip(task['clip_windows'][start:], segments[start:])]
+            for index, window in enumerate(windows, start):
+                if index < len(state['beat_keys']) and state['beat_keys'][index]:
+                    window['planned'] = state['beat_keys'][index]
+            local_task = {
+                'director_notebook': notebook_view(state),
+                'camera_ledger': camera_ledger(accepted),
+                'incoming_handoff': accepted[-1]['handoff'] if accepted else '',
+                'clip_windows': windows,
+            }
+            if examples := _slot_examples(req, windows, state['setup']):
+                local_task['reference_examples'] = examples
+            if state['last_error']:
+                local_task['previous_validation_error'] = state['last_error']
+            stream = _ClipStream(accept)
+            delivery = direct(_slot_system(), local_task, f'slots_{start + 1:02d}_{stop:02d}',
+                              shared=shared, stream=stream)
             clips = delivery.get('clips')
-            if not isinstance(clips, list) or len(clips) > stop - start:
-                raise SceneStateError(f'本批只接受第 {start + 1} 至 {stop} 槽。')
-            for number in range(start + 1, stop + 1):
-                offset = number - start - 1
-                clip = clips[offset] if offset < len(clips) else None
-                if not isinstance(clip, dict) or type(clip.get('index')) is not int or clip['index'] != number:
-                    raise SceneStateError(f'全曲拍攝稿第 {number} 槽的編號缺漏、重複或順序錯誤。')
-                seg = segments[number - 1]
-                seconds = task['clip_windows'][number - 1]['duration']
-                local = _shot_rows(clip.get('shots'), req, count, seconds, f'第 {number} 槽')
-                for shot in local:
-                    for key in ('visual', 'bindings', 'continuation'):
-                        if isinstance(shot.get(key), str):
-                            shot[key] = fix_cast_labels(shot[key], names, pictures_by_name)
-                handoff = _visual(clip.get('handoff'), 'handoff', req, count)
-                if len(handoff) > 1000:
-                    raise SceneStateError(f'第 {number} 槽的交接摘要超過 1000 字元。')
-                shots = [dict(shot, frame=shot['frame'] + seg['start_frame']) for shot in local]
-                row, = slice_shots(shots, [seg])
-                h3_prompt(req, {**seg, 'director_plan': row,
-                                'fixed_reference_settings': state['setup']}, count, None)
-                accepted.append({'shots': shots, 'handoff': handoff})
-                state['last_error'] = ''
+            if clips is not None:
+                if not isinstance(clips, list) or len(clips) > stop - start:
+                    raise SceneStateError(f'本次只接受第 {start + 1} 至 {stop} 槽。')
+                for clip in clips[len(accepted) - start:]:
+                    accept(clip)
+            if len(accepted) < stop:
+                raise SceneStateError(f'全曲拍攝稿尚未完成。可從第 {len(accepted) + 1} 槽續跑。')
+            if note := _note(delivery.get('notebook')):
+                state['notebook'].append({'after': f'slots {start + 1}-{stop}', 'text': note})
                 save()
-            if _note(delivery.get('notebook')):
-                state['notebook'].append({'after': f'slots {start + 1}-{stop}', 'text': _note(delivery['notebook'])})
-                save()
-        except ValueError as error:
-            state['last_error'] = str(error)[:1000]
-            save()
-            raise
+    except (ValueError, RuntimeError) as error:
+        state['last_error'] = str(error)[:1000]
+        save()
+        raise
+
     return state['setup'], [shot for clip in accepted for shot in clip['shots']]
 
 

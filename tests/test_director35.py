@@ -5,6 +5,7 @@ import json
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 from banana_mv import director35
 
 class ImageStub:
@@ -41,6 +42,62 @@ class Director35Tests(unittest.TestCase):
                          {'director35_kv':'unsupported'}):
             with self.subTest(override=override),self.assertRaises(ValueError):
                 director35.options({'director_engine':'35b',**override})
+    def test_whole_song_reuses_process_then_waits_for_gpu_release(self):
+        import threading
+        from banana_mv import services
+
+        req = {'director_engine': '35b', 'whole_song_director': True,
+               'rewriter_thinking': True}
+        cfg = {'director35': director35.options(req), 'rewriter': {'thinking': True},
+               'comfy_url': 'http://127.0.0.1:8000'}
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            proc = mock.Mock()
+            proc.poll.return_value = None
+            lab = SimpleNamespace(
+                ROOT=root, MM='projector.gguf', STOP=threading.Event(), PROC=None,
+                executable=mock.Mock(return_value=root/'llama-server.exe'),
+                args_for=mock.Mock(return_value=['llama-server.exe', '--no-mmproj']),
+                check_gguf=mock.Mock(), runtime_env=mock.Mock(return_value={}),
+                gpu=mock.Mock(return_value={'free_mib': 11400}),
+                port_in_use=mock.Mock(return_value=False),
+                local_json=mock.Mock(return_value={'status': 'ok'}),
+                save=lambda path, data: path.write_text(json.dumps(data, default=str), encoding='utf-8'),
+            )
+
+            def terminate():
+                proc.poll.return_value = 0
+                lab.PROC = None
+
+            lab.stop_process = mock.Mock(side_effect=terminate)
+            with mock.patch.object(director35, 'ROOT', root), \
+                    mock.patch.object(director35, 'load', return_value=lab) as load, \
+                    mock.patch.object(director35.sys, 'platform', 'win32'), \
+                    mock.patch.object(services, 'PORT', 8193), \
+                    mock.patch.object(services, 'comfy', return_value={'queue_running': [], 'queue_pending': []}), \
+                    mock.patch.object(director35.subprocess, 'Popen', return_value=proc) as launch, \
+                    mock.patch.object(director35, 'stream_call', return_value=('draft', {})) as stream:
+                with director35.song_session(cfg) as scoped:
+                    parts = [('image', ImageStub()), ('text', 'Shared')]
+                    for label in ('outline', 'batch-a', 'batch-b'):
+                        self.assertEqual(services.rewrite_local(scoped, 'System', parts, label), 'draft')
+                    self.assertEqual(stream.call_count, 3)
+                    self.assertTrue(all(call.args[0] is lab for call in stream.call_args_list))
+                    load.assert_called_once()
+                    launch.assert_called_once()
+                    self.assertIn('--mmproj', launch.call_args.args[0])
+                    self.assertNotIn('--cache-reuse', launch.call_args.args[0])
+                    lab.stop_process.assert_not_called()
+                lab.stop_process.assert_called_once()
+                self.assertEqual(len(list((root/'runs').glob('*/formal.txt'))), 3)
+                self.assertEqual(len(list((root/'runs').glob('*/gpu_after.json'))), 1)
+
+    def test_release_wait_fails_when_gpu_stays_loaded(self):
+        lab = SimpleNamespace(gpu=lambda: {'free_mib': 850},
+                              port_in_use=lambda port: False)
+        with self.assertRaisesRegex(RuntimeError, '顯存未回收'):
+            director35._released_gpu(lab, {'free_mib': 11400}, timeout=0)
+
     def test_preserve_interleaved_picture_order(self):
         msg=director35.messages('system',[('text','<Picture 1>:'),('image',ImageStub()),
                                            ('text','<Picture 2>:'),('image',ImageStub()),
@@ -94,6 +151,28 @@ class Director35Tests(unittest.TestCase):
             self.assertEqual(requests[1]['reasoning_budget_tokens'],0)
             self.assertNotIn('reasoning_budget_message',requests[1])
             self.assertFalse(requests[1]['chat_template_kwargs']['enable_thinking'])
+
+    def test_stream_observer_receives_formal_text_before_length_exhaustion(self):
+        observed = []
+        events = [
+            {'choices': [{'delta': {'reasoning_content': 'hidden reasoning'}}]},
+            {'choices': [{'delta': {'content': '<think>inline'}}]},
+            {'choices': [{'delta': {'content': '</think>{"clips":['}}]},
+            {'choices': [{'delta': {'content': '{"index":1},'},
+                          'finish_reason': 'length'}]},
+        ]
+        response = ''.join('data: ' + json.dumps(event) + '\n' for event in events)
+        lab = SimpleNamespace(BASE='http://127.0.0.1:8091',
+                              OPENER=SimpleNamespace(open=lambda *a, **k: io.BytesIO(response.encode())),
+                              STOP=SimpleNamespace(is_set=lambda: False),
+                              save=lambda path, data: path.write_text(json.dumps(data), encoding='utf-8'))
+        opts = {'thinking': True, 'vision': True, 'max_tokens': 16384, 'seed': 42}
+        with tempfile.TemporaryDirectory() as folder:
+            draft, metrics = director35.stream_call(
+                lab, [], opts, Path(folder), 0, {}, on_draft=observed.append)
+        self.assertEqual(observed, ['{"clips":[', '{"clips":[{"index":1},'])
+        self.assertEqual(draft, observed[-1])
+        self.assertEqual(metrics['finish_reason'], 'length')
 
     def test_dashboard_uses_actual_stream_counters(self):
         with director35._STATS_LOCK:

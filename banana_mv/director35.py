@@ -11,6 +11,7 @@ import subprocess
 import sys
 import threading
 import time
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -250,7 +251,7 @@ BUDGET_MESSAGE = ('\n\nI am out of thinking budget. I will stop analysing now '
                   'and write the complete final answer in the requested format.\n')
 
 
-def stream_call(lab, msg, o, run, attempt, sampling):
+def stream_call(lab, msg, o, run, attempt, sampling, *, on_draft=None):
     """Keep the original caller's sampling/repair settings, save raw SSE and formal output."""
     from urllib.request import Request
     thinking = o['thinking'] and attempt == 0
@@ -278,6 +279,7 @@ def stream_call(lab, msg, o, run, attempt, sampling):
         payload['reasoning_budget_message'] = BUDGET_MESSAGE
     if 'presence_penalty' in sampling:payload['presence_penalty']=float(sampling['presence_penalty'])
     started=time.monotonic();first=None;out='';reason='';metrics={};finish=None;done=False
+    cached_prompt_tokens = None
     request=Request(lab.BASE+'/v1/chat/completions',data=json.dumps(payload,ensure_ascii=False).encode(),headers={'Content-Type':'application/json'})
     with (run/f'attempt{attempt+1}_raw.sse').open('wb') as raw, lab.OPENER.open(request,timeout=600) as response:
         for line in response:
@@ -287,6 +289,9 @@ def stream_call(lab, msg, o, run, attempt, sampling):
             data=line[5:].strip()
             if data==b'[DONE]':done=True;break
             event=json.loads(data)
+            progress = event.get('prompt_progress')
+            if isinstance(progress, dict):
+                cached_prompt_tokens = _number(progress.get('cache'))
             if event.get('error'):raise RuntimeError(str(event['error']))
             for key in ('usage','timings'):
                 if event.get(key):metrics[key]=event[key]
@@ -294,6 +299,10 @@ def stream_call(lab, msg, o, run, attempt, sampling):
                 d=c.get('delta',{});r=d.get('reasoning_content') or d.get('reasoning') or '';t=d.get('content') or ''
                 if (r or t) and first is None:first=time.monotonic()-started
                 reason+=r;out+=t;finish=c.get('finish_reason') or finish
+                if on_draft and t:
+                    draft = out.rsplit('</think>', 1)[-1]
+                    if '<think>' not in draft:
+                        on_draft(draft)
             stage = 'prefill'
             if first is not None:
                 stage = 'thinking' if thinking and (not out or ('<think>' in out and '</think>' not in out)) else 'writing'
@@ -302,11 +311,15 @@ def stream_call(lab, msg, o, run, attempt, sampling):
         prefix,out=out.rsplit('</think>',1);reason+=prefix
     elif '<think>' in out:
         reason+=out;out=''
+    if cached_prompt_tokens is not None:
+        metrics['cached_prompt_tokens'] = cached_prompt_tokens
     metrics.update(ttft_s=first,wall_s=time.monotonic()-started,finish_reason=finish,sse_done=done,thinking=thinking)
     (run/f'attempt{attempt+1}_thinking.txt').write_text(reason,encoding='utf-8')
     (run/f'attempt{attempt+1}_formal.txt').write_text(out,encoding='utf-8')
     lab.save(run/f'attempt{attempt+1}_metrics.json',metrics)
     # Preserve partial draft for diagnostics, never return it as completed work.
+    if finish == 'length' and on_draft:
+        return out.strip(),metrics  # Completed slots were already validated and saved.
     if finish == 'length' and thinking:
         return '',metrics
     if finish != 'stop':
@@ -315,9 +328,10 @@ def stream_call(lab, msg, o, run, attempt, sampling):
 
 def rewrite(cfg,system,parts,job_id,stopped):
     started=time.monotonic()
+    server = cfg.get('_director35_server')
     with _STATS_LOCK:
         _STATS.clear()
-        _STATS.update(active=True,stage='loading',started=started,mtp=cfg['director35']['mtp'],thinking=bool(cfg['rewriter']['thinking']),context=cfg['director35']['ctx'],cpu_moe=cfg['director35']['moe'],budget=cfg['director35']['max_tokens'],reasoning_budget=cfg['director35'].get('reasoning_budget',-1),attempt=1)
+        _STATS.update(active=True,stage='prefill' if server and server.run else 'loading',started=started,mtp=cfg['director35']['mtp'],thinking=bool(cfg['rewriter']['thinking']),context=cfg['director35']['ctx'],cpu_moe=cfg['director35']['moe'],budget=cfg['director35']['max_tokens'],reasoning_budget=cfg['director35'].get('reasoning_budget',-1),attempt=1)
     outcome='done'
     try:
         return _rewrite(cfg,system,parts,job_id,stopped)
@@ -327,30 +341,73 @@ def rewrite(cfg,system,parts,job_id,stopped):
     finally:
         _stats(active=False,stage=outcome,elapsed_s=round(time.monotonic()-started,1))
 
-def _rewrite(cfg,system,parts,job_id,stopped):
+class _RewriteServer:
+    def __init__(self, stack, stopped, cancelled=None):
+        self.stack = stack
+        self.stopped = stopped
+        self.cancelled = cancelled
+        self.lab = None
+        self.run = None
+        self.vision = None
+        self.argv = None
+
+    def start(self, cfg, opts, run):
+        if self.run is not None:
+            if self.vision != opts['vision']:
+                raise RuntimeError('同一全曲導演工作不可切換視覺模式。')
+            self.lab.save(run/'settings.json', dict(opts, argv=self.argv, server_run=self.run.name))
+            return
+        lab = self.lab
+        exe = lab.executable()
+        argv = lab.args_for(dict(opts, vision=False), exe)
+        if opts['vision']:
+            projector = lab.ROOT/'models'/lab.MM
+            lab.check_gguf(projector)
+            argv = [arg for arg in argv if arg != '--no-mmproj'] + ['--mmproj', str(projector)]
+        elif cfg.get('_director35_server') is not None:
+            argv += ['--cache-reuse', '256']
+        self.run, self.vision, self.argv = run, opts['vision'], argv
+        lab.save(run/'settings.json', dict(opts, argv=argv, server_run=run.name))
+        self.stack.enter_context(_running_server(cfg, lab, exe, argv, run,
+                                                 self.stopped, self.cancelled))
+
+
+@contextmanager
+def song_session(cfg, cancelled=None):
+    """Open a song-owned server only if an inference request is needed."""
+    if cfg.get('director35') is None:
+        yield cfg
+        return
+    with ExitStack() as stack:
+        runtime = _RewriteServer(stack, threading.Event(), cancelled)
+        yield dict(cfg, _director35_server=runtime)
+
+
+def _released_gpu(lab, before, timeout=30):
+    deadline = time.monotonic() + timeout
+    while True:
+        after = lab.gpu()
+        if after['free_mib'] >= before['free_mib'] - 256 and not lab.port_in_use(8091):
+            return after
+        if time.monotonic() >= deadline:
+            raise RuntimeError(
+                f"35B 顯存未回收，停止提交 H3（原空閒 {before['free_mib']} MiB，"
+                f"目前 {after['free_mib']} MiB）。")
+        time.sleep(.5)
+
+
+@contextmanager
+def _running_server(cfg, lab, p, argv, run, stopped, cancelled):
     from banana_mv import services as backend
-    lab = load()
-    o = dict(cfg['director35'])
-    if cfg['rewriter']['thinking']:
-        system = system + '\n\n' + THINKING_RULE
-    msg = messages(system,parts)
-    vision = isinstance(msg[1]['content'],list)
-    _stats(vision=vision)
-    o.update(vision=vision, thinking=bool(cfg['rewriter']['thinking']), seed=secrets.randbelow(2**31))
-    # Use the existing verified runtime. V2 lab args_for disallows MTP+vision,
-    # so construct the combined experimental command explicitly. No fallback.
-    p = lab.executable()
-    argv = lab.args_for(dict(o,vision=False),p)
-    if vision:
-        mm = lab.ROOT/'models'/lab.MM
-        lab.check_gguf(mm)
-        argv = [v for v in argv if v != '--no-mmproj'] + ['--mmproj',str(mm)]
-    run = ROOT/'runs'/('mv_'+time.strftime('%Y%m%d_%H%M%S')+'_'+job_id+'_'+secrets.token_hex(3))
-    run.mkdir(parents=True)
-    lab.save(run/'settings.json',dict(o,argv=argv))
-    lab.save(run/'messages.json',msg)
+
     monitor_stop=threading.Event()
     monitor=None
+    process = None
+    stop_lock = threading.Lock()
+
+    def stop_process():
+        with stop_lock:
+            lab.stop_process()
     def guard():
         q=backend.comfy(cfg,'/queue',timeout=4)
         if not all(isinstance(q.get(k),list) for k in ('queue_running','queue_pending')):
@@ -359,9 +416,10 @@ def _rewrite(cfg,system,parts,job_id,stopped):
             raise RuntimeError('ComfyUI 工作衝突，停止35B。')
     def watch():
         while not monitor_stop.wait(1):
-            if stopped.is_set():
+            if stopped.is_set() or (cancelled and cancelled()):
+                stopped.set()
                 lab.STOP.set()
-                lab.stop_process()
+                stop_process()
                 return
             try:
                 guard()
@@ -370,7 +428,7 @@ def _rewrite(cfg,system,parts,job_id,stopped):
             except Exception as e:
                 (run/'guard_error.txt').write_text(str(e),encoding='utf-8')
                 lab.STOP.set()
-                lab.stop_process()
+                stop_process()
                 return
     try:
         target=urlparse(cfg['comfy_url'])
@@ -378,7 +436,7 @@ def _rewrite(cfg,system,parts,job_id,stopped):
             raise ValueError('35B 僅支援 Windows 5070 本機版。')
         if lab.port_in_use(8091) or lab.port_in_use(8092):
             raise RuntimeError('請先關閉獨立35B實驗室；不接管既有程序。')
-        if stopped.is_set():
+        if stopped.is_set() or (cancelled and cancelled()):
             raise InterruptedError('已停止35B。')
         guard()
         backend.comfy(cfg,'/free',{'unload_models':True,'free_memory':True},timeout=30)
@@ -386,10 +444,13 @@ def _rewrite(cfg,system,parts,job_id,stopped):
         while lab.gpu()['free_mib']<10500:
             if stopped.wait(1):raise InterruptedError('已停止35B。')
             if time.monotonic()>until:raise RuntimeError('顯存未回收至10500 MiB；停止35B。')
-        lab.save(run/'gpu_before.json',lab.gpu())
+        before = lab.gpu()
+        lab.save(run/'gpu_before.json', before)
         with (run/'llama_server.log').open('wb') as log:
-            if stopped.is_set():raise InterruptedError('已停止35B。')
-            lab.PROC=subprocess.Popen(argv,cwd=p.parent,env=lab.runtime_env(p),stdout=log,stderr=subprocess.STDOUT)
+            if stopped.is_set() or (cancelled and cancelled()):raise InterruptedError('已停止35B。')
+            process = subprocess.Popen(argv, cwd=p.parent, env=lab.runtime_env(p),
+                                       stdout=log, stderr=subprocess.STDOUT)
+            lab.PROC = process
             monitor=threading.Thread(target=watch,daemon=True)
             monitor.start()
             until=time.monotonic()+600
@@ -402,32 +463,80 @@ def _rewrite(cfg,system,parts,job_id,stopped):
                 except Exception:pass
                 time.sleep(.5)
             else:raise TimeoutError('35B 載入逾時。')
-            for attempt in range(1 if o.get('whole_song') else 2):
-                if stopped.is_set() or lab.STOP.is_set():raise InterruptedError('已停止35B。')
-                out,metrics=stream_call(lab,msg,o,run,attempt,cfg['rewriter'])
-                if stopped.is_set() or lab.STOP.is_set():raise InterruptedError('已停止35B。')
-                if out:
+            yield
+    finally:
+        monitor_stop.set()
+        if monitor:
+            monitor.join(20)
+        if process is not None:
+            stop_process()
+            if process.poll() is None:
+                raise RuntimeError('35B 程序尚未退出，停止提交 H3。')
+            if cfg.get('_director35_server') is not None:
+                try:
+                    after = _released_gpu(lab, before)
+                except Exception as error:
+                    _stats(active=False, stage='error')
+                    (run/'gpu_release_error.txt').write_text(str(error), encoding='utf-8')
+                    raise
+                lab.save(run/'gpu_after.json', after)
+            else:
+                try:
+                    lab.save(run/'gpu_after.json', lab.gpu())
+                except Exception:
+                    pass
+
+
+def _rewrite(cfg,system,parts,job_id,stopped):
+    with ExitStack() as stack:
+        runtime = cfg.get('_director35_server') or _RewriteServer(stack, stopped)
+        try:
+            return _request(cfg, system, parts, job_id, stopped, runtime)
+        finally:
+            if cfg.get('_director35_server') is None and runtime.run is not None:
+                _stats(stage='unloading')
+
+
+def _request(cfg, system, parts, job_id, stopped, runtime):
+    if runtime.lab is None:
+        runtime.lab = load()
+    lab = runtime.lab
+    o = dict(cfg['director35'])
+    if cfg['rewriter']['thinking']:
+        system += '\n\n' + THINKING_RULE
+    msg = messages(system, parts)
+    vision = isinstance(msg[1]['content'], list)
+    _stats(vision=vision)
+    o.update(vision=vision, thinking=bool(cfg['rewriter']['thinking']), seed=secrets.randbelow(2**31))
+    run = ROOT/'runs'/('mv_'+time.strftime('%Y%m%d_%H%M%S')+'_'+job_id+'_'+secrets.token_hex(3))
+    run.mkdir(parents=True)
+    lab.save(run/'messages.json', msg)
+    try:
+        runtime.start(cfg, o, run)
+        if lab.PROC is None or lab.PROC.poll() is not None:
+            raise RuntimeError('35B 程序已停止，請查看 '+str(runtime.run/'llama_server.log'))
+        for attempt in range(1 if o.get('whole_song') else 2):
+            if stopped.is_set() or lab.STOP.is_set():raise InterruptedError('已停止35B。')
+            out,metrics=stream_call(lab,msg,o,run,attempt,cfg['rewriter'],
+                                    on_draft=cfg.get('_director35_draft_progress'))
+            if stopped.is_set() or lab.STOP.is_set():raise InterruptedError('已停止35B。')
+            if out:
+                if metrics.get('finish_reason') != 'length':
                     (run/'formal.txt').write_text(out,encoding='utf-8')
-                    return out
-                if o.get('whole_song'):
-                    raise ValueError('35B 全曲拍攝稿空白或截斷；可關閉思考後手動重新規劃。')
-                if not o['thinking'] or attempt:break
-                reason='思考後交稿遭截斷' if metrics.get('finish_reason')=='length' else '思考後正式稿空白'
-                _stats(retry_reason=reason+'；關閉思考重試一次')
-                (run/'retry_reason.txt').write_text(reason+'；關閉思考重試一次',encoding='utf-8')
-            raise ValueError('35B 正式稿空白（保底重試後仍失敗）。')
+                return out
+            if o.get('whole_song'):
+                raise ValueError('35B 全曲拍攝稿空白或截斷；可關閉思考後手動重新規劃。')
+            if not o['thinking'] or attempt:break
+            reason='思考後交稿遭截斷' if metrics.get('finish_reason')=='length' else '思考後正式稿空白'
+            _stats(retry_reason=reason+'；關閉思考重試一次')
+            (run/'retry_reason.txt').write_text(reason+'；關閉思考重試一次',encoding='utf-8')
+        raise ValueError('35B 正式稿空白（保底重試後仍失敗）。')
     except Exception as e:
+        guard_path = runtime.run/'guard_error.txt' if runtime.run is not None else None
         (run/'error.txt').write_text(str(e),encoding='utf-8')
         if not stopped.is_set():
             record_issue('director35', e, run=run.name, call=job_id,
-                         guard=(run/'guard_error.txt').read_text(encoding='utf-8')
-                         if (run/'guard_error.txt').is_file() else None)
+                         guard=guard_path.read_text(encoding='utf-8')
+                         if guard_path is not None and guard_path.is_file() else None)
         if stopped.is_set():raise InterruptedError('已停止35B。') from e
         raise RuntimeError('35B 導演失敗（未切回9B）：'+str(e)+'；紀錄 '+str(run)) from e
-    finally:
-        _stats(stage='unloading')
-        monitor_stop.set()
-        if monitor:monitor.join(20)
-        lab.stop_process()
-        try:lab.save(run/'gpu_after.json',lab.gpu())
-        except Exception:pass

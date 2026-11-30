@@ -99,7 +99,7 @@ class WholeSongTests(TestCase):
         self.assertIn('Continue this shot already in progress.', prompts[2])
         self.assertIn('夕陽下揮手', prompts[2])
 
-    def test_35b_batches_nine_segments_then_approval_reuses_them(self):
+    def test_35b_writes_nine_slots_in_one_request_then_reuses_them_on_approval(self):
         from banana_mv import director35
 
         total = 82.560
@@ -131,8 +131,7 @@ class WholeSongTests(TestCase):
                            if i == 0 else {'activity': 'moonwalking'} if i == 1 else {})}
                        for i in range(9)],
              'notebook': '第一人稱迎擊留到第 8 段；甩外套母題在第 9 段回收。'},
-            *({'clips': clips[i:i+3], 'notebook': f'batch {i // 3 + 1} used handheld wides.'}
-              for i in range(0, 9, 3)),
+            {'clips': clips, 'notebook': 'Handheld wides link the slots.'},
         ]
         analysis = {'pulse': None}
         evidence = {'transient_candidates_s': [1.25], 'relative_energy': 'high',
@@ -142,7 +141,7 @@ class WholeSongTests(TestCase):
             server, 'segment_evidence', return_value=evidence
         ):
             self.plan()
-        self.assertEqual(self.model.call_count, 4)
+        self.assertEqual(self.model.call_count, 2)
         calls = self.model.call_args_list
         task = json.loads(calls[0].args[2][0][1])
         self.assertIn('<Picture 1> = 西索', task['author_setup'])
@@ -159,8 +158,12 @@ class WholeSongTests(TestCase):
         self.assertEqual(task['clip_windows'][1]['energy'], 'high')
         self.assertIn('Supported activities: ', calls[0].args[1])
 
-        first_batch = json.loads(calls[1].args[2][0][1])
-        first, second, _ = first_batch['clip_windows']
+        first_batch = json.loads(calls[1].args[2][-1][1])
+        prefix = calls[1].args[2][:-1]
+        self.assertTrue(any(kind == 'image' for kind, _ in prefix))
+        self.assertIn('whole_song_outline', json.loads(prefix[-1][1]))
+        self.assertNotIn('whole_song_outline', first_batch)
+        first, second, *_ = first_batch['clip_windows']
         self.assertEqual(first['srt'][-1]['clip_end'], 10.0)
         self.assertEqual(second['srt'], [
             {'clip_start': 0.0, 'clip_end': 1.2, 'text': '[S2] 跨段歌詞'},
@@ -174,12 +177,13 @@ class WholeSongTests(TestCase):
         self.assertIn('你是 BANANAMV 的編劇', calls[0].args[1])
         self.assertIn('REFERENCE INDEX', calls[0].args[1])
         self.assertIn('wing chun', calls[0].args[1])
-        self.assertIn('retrieved from the validated BANANAMV index', calls[1].args[1])
+        self.assertIn('reference_examples', first_batch)
         self.assertNotIn('planned', second)  # unsupported activity is dropped, not fatal
         first_system = calls[1].args[1]
         self.assertIn('SHOT CRAFT', first_system)
-        self.assertIn('knee-height 24mm', first_system)  # planned dance -> Dangerous Contract example
-        self.assertEqual(first_system.count('REFERENCE EXAMPLE —'), 1)
+        self.assertIn('knee-height 24mm', first_batch['reference_examples'][0])
+        self.assertEqual(len(first_batch['reference_examples']), 1)
+        self.assertNotIn('knee-height 24mm', first_system)
         self.assertEqual(second['source_notes'][0]['title'], 'ACT 01')
         self.assertEqual(second['source_notes'][0]['start_s'], 0.0)
         self.assertEqual(second['source_notes'][0]['end_s'], 3.0)
@@ -190,18 +194,14 @@ class WholeSongTests(TestCase):
         self.assertEqual(task['music']['predicted_bpm'], 120)
         self.assertEqual(task['clip_windows'][0]['sections'][0]['predicted_label'], 'chorus')
         system = calls[-1].args[1]
-        batch = json.loads(calls[-1].args[2][0][1])
+        batch = json.loads(calls[-1].args[2][-1][1])
         self.assertIn('finished English H3 camera prose', system)
         self.assertIn(whole_song.CAST_CONTINUITY, system)
-        self.assertEqual([window['index'] for window in batch['clip_windows']], [7, 8, 9])
-        self.assertEqual(batch['incoming_handoff'], 'Position after slot 6.')
-        # The 35B keeps its own notes; Python adds a factual camera ledger.
+        self.assertEqual([window['index'] for window in batch['clip_windows']], list(range(1, 10)))
+        self.assertEqual(batch['incoming_handoff'], '')
         self.assertEqual(batch['director_notebook'], [
-            'outline: 第一人稱迎擊留到第 8 段；甩外套母題在第 9 段回收。',
-            'slots 1-3: batch 1 used handheld wides.', 'slots 4-6: batch 2 used handheld wides.'])
-        self.assertEqual(batch['camera_ledger']['shots_so_far'], 6)
-        self.assertEqual(batch['camera_ledger']['counts']['handheld'], 6)
-        self.assertIn('handheld', batch['camera_ledger']['overused'])
+            'outline: 第一人稱迎擊留到第 8 段；甩外套母題在第 9 段回收。'])
+        self.assertEqual(batch['camera_ledger']['shots_so_far'], 0)
         self.assertIn('pov', batch['camera_ledger']['unused'])
         self.assertIn('director_notebook is your own memory', system)
         self.assertEqual(batch['clip_windows'][-1]['srt'][0]['clip_start'], 0.25)
@@ -240,7 +240,7 @@ class WholeSongTests(TestCase):
                 stack.enter_context(mock.patch.object(obj, name, value))
             server.worker(approved, self.cfg, self.images, self.root/'song.wav', self.root/'song.wav')
         self.assertEqual(approved['status'], 'done', approved.get('error'))
-        self.assertEqual(self.model.call_count, 4)
+        self.assertEqual(self.model.call_count, 2)
         self.assertEqual(self.queue.call_count, 9)
         self.assertEqual(server.graph_options(req, 10, self.job['segments'][0])['director_mode'], 'dance')
 
@@ -292,7 +292,7 @@ class WholeSongTests(TestCase):
 
         self.assertEqual(self.job['status'], 'plan_ready', self.job.get('error'))
         self.assertEqual(self.model.call_count, 3)
-        retry = json.loads(self.model.call_args.args[2][0][1])
+        retry = json.loads(self.model.call_args.args[2][-1][1])
         self.assertEqual([window['index'] for window in retry['clip_windows']], [2, 3])
         self.assertEqual(retry['incoming_handoff'], 'Position 1')
         self.assertIn('起點無效', retry['previous_validation_error'])
@@ -300,34 +300,59 @@ class WholeSongTests(TestCase):
         self.assertTrue((self.work/'director_plan.json').is_file())
         self.queue.assert_not_called()
 
-    def test_35b_recovers_saved_batch_with_extra_closing_braces_on_resume(self):
+    def test_35b_checkpoints_streamed_slots_before_completion_and_resumes(self):
         req = {'whole_song_director': True, 'director_engine': '35b'}
-        slots = segments(116.808, 15)
+        slots = segments(204.84, 15)
         for seg in slots:
-            seg.update(song_seconds=116.808, segment_count=8)
-        beats = [{'index': i, 'event': f'Beat {i}'} for i in range(1, 9)]
+            seg.update(song_seconds=204.84, segment_count=14)
+        beats = [{'index': i, 'event': f'Beat {i}'} for i in range(1, 15)]
         clips = [{'index': i, 'handoff': f'Position {i}',
-                  'shots': [{'at': 0, 'mode': 'dance', 'visual': f'Shot {i}.'}]}
-                 for i in range(1, 9)]
-        broken = '{"clips":[' + '},'.join(json.dumps(clip) for clip in clips[3:6]) + ']}'
-        self.model.side_effect = [
-            {'beats': beats}, {'clips': clips[:3]}, broken, {'clips': clips[6:]},
-        ]
-        args = (self.cfg, req, slots, self.images, self.work, self.model)
-        with mock.patch.object(whole_song, '_repair_batch_json', return_value=None):
-            with self.assertRaisesRegex(ValueError, "Expecting ',' delimiter"):
-                whole_song.ensure_whole_song_plan(*args)
-        saved = json.loads((self.work/'whole_song_checkpoint.json').read_text())
-        self.assertEqual(len(saved['state']['accepted']), 3)
-        self.assertIsNone(whole_song._repair_batch_json(broken.replace('"at": 0', '"at":', 1)))
+                  'shots': [{'at': 0, 'mode': 'dance', 'visual': f'Handheld shot {i} with "}}],".'}]}
+                 for i in range(1, 15)]
+        checkpoint = self.work/'whole_song_checkpoint.json'
+        first = []
 
+        def partial(cfg, system, parts, call_id):
+            saved = json.loads(checkpoint.read_text())
+            self.assertEqual(len(saved['state']['beats']), 14)
+            self.assertEqual(saved['state']['accepted'], [])
+            self.assertEqual([w['index'] for w in json.loads(parts[-1][1])['clip_windows']],
+                             list(range(1, 15)))
+            first.extend((system, parts[:-1]))
+            draft = '{"clips": [' + ','.join(map(json.dumps, clips[:7])) + ',{"index":8'
+            for end in range(1, len(draft) + 1, 13):
+                cfg['_director35_draft_progress'](draft[:end])
+            cfg['_director35_draft_progress'](draft)
+            self.assertEqual(len(json.loads(checkpoint.read_text())['state']['accepted']), 7)
+            self.assertFalse((self.work/'director_plan.json').exists())
+            return draft
+
+        def remainder(cfg, system, parts, call_id):
+            self.assertEqual([system, parts[:-1]], first)
+            draft = json.dumps({'clips': clips[7:]})
+            cfg['_director35_draft_progress'](draft)
+            return draft
+
+        calls = iter([{'beats': beats}, partial, remainder])
+
+        def rewrite(*args):
+            reply = next(calls)
+            return reply(*args) if callable(reply) else reply
+
+        self.model.side_effect = rewrite
+        args = (self.cfg, req, slots, self.images, self.work, self.model)
+        with self.assertRaisesRegex(ValueError, '第 8 槽續跑'):
+            whole_song.ensure_whole_song_plan(*args)
+        self.assertEqual(self.model.call_count, 2)
         plan = whole_song.ensure_whole_song_plan(*args)
-        self.assertEqual(len(plan['segments']), 8)
-        self.assertIn('Shot 4.', plan['segments'][3]['event'])
-        self.assertEqual(self.model.call_count, 4)
-        last = json.loads(self.model.call_args.args[2][0][1])
-        self.assertEqual([window['index'] for window in last['clip_windows']], [7, 8])
-        self.assertEqual(last['incoming_handoff'], 'Position 6')
+        self.assertEqual(len(plan['segments']), 14)
+        self.assertEqual(self.model.call_count, 3)
+        resumed = json.loads(self.model.call_args.args[2][-1][1])
+        self.assertEqual([w['index'] for w in resumed['clip_windows']], list(range(8, 15)))
+        self.assertEqual(resumed['incoming_handoff'], 'Position 7')
+        self.assertEqual(resumed['camera_ledger']['counts']['handheld'], 7)
+        self.assertIn('handheld', resumed['camera_ledger']['overused'])
+        self.assertIn('Handheld shot 7', plan['segments'][6]['event'])
 
     def test_35b_recovers_last_clip_written_outside_the_array(self):
         clips = [{'index': i, 'handoff': f'Position {i}',
