@@ -66,13 +66,7 @@ def require_capability(info):
             raise ValueError(f'高速動態修復不支援 {name}.{field} = {value}。')
 
 
-SPATIAL_SCALES = (1.0, 1.5)
-
-
-def add_temporal_repair(graph, *, h3_nvfp4, native_sound, sparse_attention=False, sparse_final=False,
-                         spatial_scale=1.0):
-    if spatial_scale not in SPATIAL_SCALES:
-        raise ValueError('修復空間縮放只能是 1.0 或 1.5。')
+def add_temporal_repair(graph, *, h3_nvfp4, native_sound, sparse_attention=False, sparse_final=False):
     if h3_nvfp4 or native_sound:
         raise ValueError('高速動態修復目前只支援 PRISM INT8 的原音軌片段。')
 
@@ -99,7 +93,7 @@ def add_temporal_repair(graph, *, h3_nvfp4, native_sound, sparse_attention=False
         'tlu_repair': node('H3AdaptiveLatentRepair',
                            samples=['13', 0], conditioning=graph['9']['inputs']['conditioning'],
                            checkpoint=CHECKPOINT, motion_mode=MOTION_MODE,
-                           spatial_scale=spatial_scale, untouched_spatial_denoise=1.0),
+                           spatial_scale=1.0, untouched_spatial_denoise=1.0),
         'tlu_model': node(graph['8']['class_type'], **shift),
         'tlu_sigmas': node('H3RepairSchedule', model=model_ref, samples=['tlu_repair', 0],
                            scheduler='beta', total_steps=12, inject=0.42, skip_if_unmasked=True),
