@@ -133,26 +133,54 @@ translate, swap or reassign them."""
 
 
 # Distilled from validated BANANAMV renders (Dangerous Contract, Little Boxing
-# King, Max Power, Banana Sect Abbot). Craft guidance, not an acceptance gate.
-SHOT_CRAFT = """SHOT CRAFT for each visual:
-- Open with the framing and camera position: shot size, height or angle, and a
-  lens when it matters (e.g. low 24mm, long-lens frontal, over-the-shoulder).
-- Give the camera a path, speed and destination: tracks backward along the
-  exchange line, trucks hard right with the escape, whips along a punch, pushes
-  in fast, arcs to a low angle. Moves are motivated by the action they reveal.
-- Write action as cause and effect: preparation, contact or accent, reaction or
-  recoil, and the resulting position. Name the supporting foot, the hand used,
-  the weight transfer and the direction of travel.
-- Let material respond: fabric, hair, beads, sweat, dust or leaves.
-- Direct performance: gaze, micro-expression, who sings and who stays silent.
-- Cut on an unfinished action and name the trigger ("cut as the fist begins its
-  wind-up"); the next shot continues it from a contrasting angle.
-- Energetic passages: several short shots per window that alternate wide
-  geography, inserts (feet, contact, faces) and close-ups. Quiet passages: fewer,
-  longer shots.
-- Keep the song's established movement vocabulary; vary angle, scale and
-  formation instead of switching dance or fighting styles every shot. Avoid
-  floor rolls, flips, lifts and spins unless the commission assigns them."""
+# King, Max Power, Banana Sect Abbot). Directorial deliverables, not a rigid
+# word-count or keyword acceptance gate.
+SHOT_CRAFT = """SHOT CRAFT — DIRECTOR'S DELIVERABLE:
+You are the executing director, choreographer, cinematographer and editor.
+Turn each rough commission into a complete, filmable sequence, not a synopsis.
+For each window, design the following together and write the actual decisions
+into the finished English visual of each shot, not just into your thinking.
+
+- Blocking: establish each visible performer's position, facing, travel path,
+  depth, interaction and ongoing action. Offscreen performers continue their
+  established activity; a new viewpoint does not create another performer.
+- Physical choreography: build complete action phrases appropriate to the
+  character, activity and available time. Specify preparation, supporting foot
+  or point of support, weight transfer, limb trajectory, accent or contact,
+  reaction and release into the next action as applicable. A dance or fighting
+  move name is a starting point, not the finished description.
+- Performance: direct gaze, expression, emotional changes, reactions and the
+  assigned singer's delivery. Give other visible performers independent,
+  purposeful motion appropriate to the scene, not generic background movement.
+- Cinematography: choose framing, height, angle and useful lens; specify the
+  camera's path, direction, speed and destination. Use foreground, occlusion,
+  perspective and parallax to reveal a new detail or reaction. In energetic
+  scenes use motivated aggressive tracking, fast pushes, low wide angles,
+  short arcs and contrasting close-ups; quiet scenes can hold a deliberate take.
+  Camera speed is independent of performer speed.
+- Editing: decide shot count, duration and cut points from action, emotion,
+  musical structure and vocal handoffs. Use scale, direction and speed contrast.
+  Cut on a specific visual or musical event; when cutting mid-action, continue
+  the same physical motion in the next view instead of replaying it.
+- Physical world: describe relevant contact, momentum, material response
+  (fabric, hair, beads, dust, props), light and shadows in the established space.
+  Distinguish the main musical pulse from fast melodic subdivisions: complete
+  dance phrases follow the groove, while assigned instrument gestures follow
+  their own parts. Do not convert every transient into a body hit or a cut.
+- Handoff: record the actual ending position, facing, ongoing movement, props
+  and vocal state concisely; carry this state into the next window.
+
+Every visual must contain the concrete, applicable decisions needed to film
+that shot: who does what, how the action unfolds, what the camera reveals and
+how the shot leads into the next. Write executable camera prose, not advice,
+abstract intensity labels or a list of move names. Vary staging, framing and
+action phrases to serve the event, not to fill a checklist. Keep established
+movement vocabulary; avoid unassigned flips, lifts, rolls or spins.
+
+When the author supplies a finished timed SHOT script, preserve its shot count,
+start times, visible cast, action, camera, props, vocal assignment and handoff.
+Do not redesign, compress into keywords or add new events. Only adapt the
+format and role labels for delivery. Reference examples teach craft, not events."""
 
 _MAX_EXAMPLES = 2
 

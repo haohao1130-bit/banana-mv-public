@@ -271,6 +271,15 @@ class WholeSongTests(TestCase):
         self.assertNotIn('planned', second)  # unsupported activity is dropped, not fatal
         first_system = calls[1].args[1]
         self.assertIn('SHOT CRAFT', first_system)
+        for instruction in (
+            'DIRECTOR\'S DELIVERABLE', 'actual decisions', 'not just into your thinking',
+            'weight transfer', 'Camera speed is independent of performer speed',
+            'fast melodic subdivisions', 'Do not convert every transient',
+            'preserve its shot count', 'Do not redesign',
+        ):
+            self.assertIn(instruction, first_system)
+            self.assertIn(instruction, calls[-1].args[1])
+            self.assertNotIn(instruction, calls[0].args[1])
         self.assertIn('knee-height 24mm', first_batch['reference_examples'][0])
         self.assertEqual(len(first_batch['reference_examples']), 1)
         self.assertNotIn('knee-height 24mm', first_system)
