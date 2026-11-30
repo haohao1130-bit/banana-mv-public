@@ -435,7 +435,7 @@ def build_workflow(image, audio, width, height, model_frames, prompt, seed,
                    kitchen_attention=None, sparse_attention=None, guide_frames=None,
                    native_sound=None, native_sound_event=None, h3_nvfp4=False, h3_ref2va_turbo=False,
                    action_loras=None, anti_jelly=False, anti_jelly_sparse=False,
-                    anti_jelly_sparse_final=False, anti_jelly_sage=False):
+                    anti_jelly_sparse_final=False, anti_jelly_sage=False, sage_attention=False):
     """Preserve source-audio sampling; optional model patches precede SigmaShift."""
     if h3_ref2va_turbo and (not h3_nvfp4 or steps != 8):
         raise ValueError('Ref2VA Turbo 須搭配 NVFP4 並使用 8 步。')
@@ -528,10 +528,18 @@ def build_workflow(image, audio, width, height, model_frames, prompt, seed,
         w['motion_repair'] = node('LoraLoaderModelOnly', model=model,
             lora_name=MOTION_LORAS['repair'], strength_model=round(0.35*multiplier,4))
         model = ['motion_repair',0]
-    if kitchen_attention:
+    if not isinstance(sage_attention, bool):
+        raise ValueError('sage_attention 必須為布林值。')
+    # One dense backend at a time. Keep the Kitchen preference intact in the
+    # request so disabling Sage restores the original first-pass graph.
+    if kitchen_attention and not sage_attention:
         w['attention_backend'] = node('ModelAttentionBackend', model=model,
                                       attention='comfy kitchen attention')
         model = ['attention_backend',0]
+    if sage_attention:
+        from banana_mv.anti_jelly import SAGE_NODE, SAGE_MODE
+        w['sage_attention'] = node(SAGE_NODE, model=model, sage_attention=SAGE_MODE)
+        model = ['sage_attention', 0]
     if sparse_attention:
         w['sparse_attention'] = node('BlockSparseAttention', model=model,
             selection='sol-attn', **{'selection.tau': 1.3}, start_percent=0.2,
@@ -561,7 +569,7 @@ def build_workflow(image, audio, width, height, model_frames, prompt, seed,
 
         add_temporal_repair(w, h3_nvfp4=h3_nvfp4, native_sound=native_sound,
                             sparse_attention=anti_jelly_sparse, sparse_final=anti_jelly_sparse_final,
-                            sage_attention=anti_jelly_sage)
+                            sage_attention=sage_attention or anti_jelly_sage)
     return w
 
 

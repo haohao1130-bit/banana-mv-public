@@ -13,10 +13,12 @@ assert(html.indexOf('id="anti-jelly-check"')<html.indexOf('id="action-loras-box"
 assert(html.includes('anti_jelly_sparse_final:antiJellySparseBox.checked&&antiJellySparseFinalBox.checked'));
 assert(html.includes('antiJellySparseFinalBox.checked=r.anti_jelly_sparse_final===true;'));
 assert(!html.includes("$('anti-jelly-settings').closest('details')"));
-assert(/id="anti-jelly-sage" type="checkbox" checked disabled>/.test(html));
-assert(html.indexOf('id="anti-jelly-sparse"')<html.indexOf('id="anti-jelly-sage"')&&html.indexOf('id="anti-jelly-sage"')<html.indexOf('id="anti-jelly-check"'));
-assert(html.includes('anti_jelly_sage:antiJellySageBox.checked'));
-assert(html.includes('antiJellySageBox.checked=r.anti_jelly_sage===true;'));
+assert(/id="sage_attention" type="checkbox" checked>/.test(html));
+assert.equal(html.split('id="sage_attention"').length,2);
+assert(!html.includes('id="anti-jelly-sage"'));
+assert(html.indexOf('id="sparse_attention"')<html.indexOf('id="sage_attention"'));
+assert(html.includes('sage_attention:globalSageBox.checked'));
+assert(html.includes('globalSageBox.checked=r.sage_attention===true;'));
 assert(html.indexOf('id="final-previews"')<html.indexOf('id="clip-review"'),
   'finished master and 1080P controls belong above the per-clip take list');
 assert(html.indexOf('id="upscale-again"')<html.indexOf('id="upscale-preview"'),
@@ -86,6 +88,7 @@ const context=vm.createContext({document:{getElementById:id=>{assert(els[id],`Mi
   setTimeout:(fn,ms)=>{if(ms===2000)fn();return 0;},clearTimeout:()=>{},setInterval:(fn,ms)=>{intervals.push({fn,ms});return intervals.length;},console,navigator:{clipboard:{writeText:async text=>{copied.push(text);}}},
   fetch:async(url,options)=>({ok:true,status:200,json:async()=>{
     if(url==='api/mv/dan-fire')return {local5070:true,available:false};
+    if(url==='api/mv/anti-jelly-capability')return {local5070:true,available:true,sage_available:true};
     if(url==='api/mv/restart-capability')return restartState;
     if(url==='api/health')return {service:'banana-mv',instance:serverInstance};
     if(url==='api/mv/restart'){restartRequests.push(JSON.parse(options.body));return {ok:true,instance:restartRequestInstance,restarting:true};}
@@ -113,12 +116,12 @@ vm.runInContext(html.split('<script>')[1].split('</script>')[0],context);
 vm.runInContext('antiJellyAvailable=true;syncAntiJelly()',context);
 assert.equal(els['anti-jelly-sparse-final'].disabled,true);
 els['anti-jelly'].checked=true;els['anti-jelly'].events.change();
-assert.equal(els['anti-jelly-sage'].disabled,false);
+assert.notEqual(els.sage_attention.disabled,true);
 assert.equal(els['anti-jelly-sparse-final'].disabled,true);
 els['anti-jelly-sparse'].checked=true;els['anti-jelly-sparse'].events.change();
 assert.equal(els['anti-jelly-sparse-final'].disabled,false);
 els['anti-jelly'].checked=false;els['anti-jelly-sparse'].checked=false;els['anti-jelly'].events.change();
-assert.equal(els['anti-jelly-sage'].disabled,true);
+assert.notEqual(els.sage_attention.disabled,true);
 assert.equal(els['anti-jelly-sparse-final'].disabled,true);
 vm.runInContext("renderDanFire({local5070:true,available:true,name:'RTX 5070',temperature:41,power_w:51,gpu_percent:100,memory_percent:2,vram_used:10737418240,vram_total:12884901888,ram_used:42949672960,ram_total:68719476736,sampling:true,warning:true})",context);
 assert.equal(els['dan-fire'].hidden,false);
@@ -329,7 +332,7 @@ async function submit(){uploads.length=0;await els.form.onsubmit({preventDefault
   els['srt-file'].files=[{name:'song.srt',size:100,text:async()=>srt}];await els['srt-file'].onchange();assert.equal(els['srt-reference'].value,srt);
   els.lyrics.value='全曲歌詞';
   els.image.files=[file('main.png')];els.image.onchange();els.song.files=[file('song.wav')];
-  let req=await submit();assert.equal(req.preview_zh,undefined);assert.equal(req.project_scope,'full');assert.equal(req.rewrite_retries,5);assert.equal(req.lyrics,'全曲歌詞');assert.equal(req.srt_reference,srt);assert.equal(req.story_plan,true);assert.equal(req.direct_script,false);assert.equal(req.persistent_scene_state,false);assert.equal(req.audio_analysis,true);assert.equal(req.music_structure,true);assert.equal(req.realism_lora,undefined);assert.equal(req.realism_strength,undefined);assert.equal(req.face_identity,true);assert.equal(req.kitchen_attention,true);assert.equal(req.sparse_attention,false);assert.equal(req.motion_lora,false);assert.deepEqual(req.action_loras,{combat:{enabled:false,strength:0.5,trigger:'none'},fight_flow:{enabled:false,strength:0.65,mode:'unarmed'},dance:{enabled:false,strength:0.7},beat_sync:{enabled:false,strength:1},choreography:{enabled:false,strength:0.4},repair:{enabled:true,strength:0.5,version:'v2',trigger:true}});assert.equal(req.width,1280);assert.equal(req.long_side,undefined);assert.equal(els['size-help'].textContent.includes('1280 × 720'),true);assert.equal(req.image_id,'main.png');assert.deepEqual(req.image_ids,['main.png']);assert.equal(els['job-seed'].textContent,'本次 Seed：42');
+  let req=await submit();assert.equal(req.sage_attention,false);assert.equal(req.preview_zh,undefined);assert.equal(req.project_scope,'full');assert.equal(req.rewrite_retries,5);assert.equal(req.lyrics,'全曲歌詞');assert.equal(req.srt_reference,srt);assert.equal(req.story_plan,true);assert.equal(req.direct_script,false);assert.equal(req.persistent_scene_state,false);assert.equal(req.audio_analysis,true);assert.equal(req.music_structure,true);assert.equal(req.realism_lora,undefined);assert.equal(req.realism_strength,undefined);assert.equal(req.face_identity,true);assert.equal(req.kitchen_attention,true);assert.equal(req.sparse_attention,false);assert.equal(req.motion_lora,false);assert.deepEqual(req.action_loras,{combat:{enabled:false,strength:0.5,trigger:'none'},fight_flow:{enabled:false,strength:0.65,mode:'unarmed'},dance:{enabled:false,strength:0.7},beat_sync:{enabled:false,strength:1},choreography:{enabled:false,strength:0.4},repair:{enabled:true,strength:0.5,version:'v2',trigger:true}});assert.equal(req.width,1280);assert.equal(req.long_side,undefined);assert.equal(els['size-help'].textContent.includes('1280 × 720'),true);assert.equal(req.image_id,'main.png');assert.deepEqual(req.image_ids,['main.png']);assert.equal(els['job-seed'].textContent,'本次 Seed：42');
   assert.deepEqual(uploads,['main.png','song.wav']);
   assert.equal(req.rewriter_thinking,false);
   assert.equal(els['rewriter-budget-row'].hidden,true);
@@ -340,7 +343,7 @@ async function submit(){uploads.length=0;await els.form.onsubmit({preventDefault
   req=await submit();assert.equal(req.rewriter_thinking,true);assert.equal(req.rewriter_budget,32768);
   els.rewriter_thinking.checked=false;els.rewriter_thinking.events.change();
   els.effects.files=[file('effects.wav')];req=await submit();assert.equal(req.effects_id,'effects.wav');assert(uploads.includes('effects.wav'));els.effects.files=[];
-  els.project_scope.value='excerpt';els.rewrite.checked=false;els.audio_analysis.checked=false;els.music_structure.checked=false;els.face_identity.checked=false;els.kitchen_attention.checked=false;els.sparse_attention.checked=true;els.lora_fight_flow.checked=false;els.lora_repair.checked=false;req=await submit();assert.equal(req.project_scope,'excerpt');assert.equal(req.story_plan,false);assert.equal(req.direct_script,true);assert.equal(req.audio_analysis,false);assert.equal(req.face_identity,false);assert.equal(req.kitchen_attention,false);assert.equal(req.sparse_attention,true);assert.equal(req.action_loras.fight_flow.enabled,false);assert.equal(req.action_loras.repair.enabled,false);
+  els.project_scope.value='excerpt';els.rewrite.checked=false;els.audio_analysis.checked=false;els.music_structure.checked=false;els.face_identity.checked=false;els.kitchen_attention.checked=false;els.sparse_attention.checked=true;els.sage_attention.checked=true;els.lora_fight_flow.checked=false;els.lora_repair.checked=false;req=await submit();assert.equal(req.project_scope,'excerpt');assert.equal(req.story_plan,false);assert.equal(req.direct_script,true);assert.equal(req.audio_analysis,false);assert.equal(req.face_identity,false);assert.equal(req.kitchen_attention,false);assert.equal(req.sparse_attention,true);assert.equal(req.sage_attention,true);assert.equal(req.action_loras.fight_flow.enabled,false);assert.equal(req.action_loras.repair.enabled,false);
   els['image-2'].files=[file('side.png')];els['image-2'].onchange();
   els['image-3'].files=[file('scene.png')];els['image-3'].onchange();
   const typeMention=(text,caret=text.length)=>{els.prompt.value=text;els.prompt.selectionStart=els.prompt.selectionEnd=caret;els.prompt.events.input({isComposing:false});};
@@ -392,7 +395,7 @@ async function submit(){uploads.length=0;await els.form.onsubmit({preventDefault
   els['remove-image-1'].onclick();const beforeMissingFirst=posts.length;uploads.length=0;await els.form.onsubmit({preventDefault(){}});
   assert.equal(posts.length,beforeMissingFirst);assert.equal(els['image-name-2'].textContent,'actor2.png');
   els.image.files=[file('main.png')];els.image.onchange();
-  await els['open-last'].onclick();assert.equal(els.project_scope.value,'excerpt');assert.equal(els.kitchen_attention.checked,true);assert.equal(els.sparse_attention.checked,true);assert.equal(els['job-seed'].textContent,'本次 Seed：0');assert.equal(els.prompt.value,'saved story');assert.equal(els.aspect.value,'9:16');assert.equal(els.seed.value,'0');assert.equal(els.face_identity.checked,false);assert.equal(els['resume-project'].hidden,false);assert(els['project-summary'].textContent.includes('雲端歌曲'));
+  await els['open-last'].onclick();assert.equal(els.sage_attention.checked,false);assert.equal(els.project_scope.value,'excerpt');assert.equal(els.kitchen_attention.checked,true);assert.equal(els.sparse_attention.checked,true);assert.equal(els['job-seed'].textContent,'本次 Seed：0');assert.equal(els.prompt.value,'saved story');assert.equal(els.aspect.value,'9:16');assert.equal(els.seed.value,'0');assert.equal(els.face_identity.checked,false);assert.equal(els['resume-project'].hidden,false);assert(els['project-summary'].textContent.includes('雲端歌曲'));
   assert.equal(els.resolution.value,'720p');assert.equal(els.width.value,'720');
   assert.equal(els['srt-reference'].value,'已存SRT');assert.equal(els.lyrics.value,'已存歌詞');
   typeMention('@');assert.equal(els['image-mentions'].children.length,1);assert.equal(els['image-mentions'].children[0].children[0].src,'api/mv/reference?id=saved123&image=0');els['image-mentions'].children[0].onclick();assert.equal(els.prompt.value,'@圖片1 ');

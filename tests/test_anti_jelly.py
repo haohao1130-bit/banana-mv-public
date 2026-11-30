@@ -189,6 +189,53 @@ class TemporalRepairTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'anti_jelly_sage'):
             server.graph_options({'anti_jelly_sage': 'true'}, 15)
 
+    def test_global_sage_both_passes_and_kitchen_restore(self):
+        for repair in (False, True):
+            for sparse in (False, True):
+                for kitchen in (False, True):
+                    with self.subTest(repair=repair, sparse=sparse, kitchen=kitchen), patch.object(server.backend, 'PORT', 8193):
+                        req = dict(anti_jelly=repair, anti_jelly_sparse=sparse,
+                                   sparse_attention=sparse, kitchen_attention=kitchen,
+                                   sampling_steps=12)
+                        def build(**flags):
+                            return build_workflow('ref.png', 'source.wav', 1024, 576,
+                                align_frames(15 * 24), 'A shot', 70,
+                                **server.graph_options(dict(req, **flags), 15))
+                        baseline = build()
+                        self.assertEqual(baseline, build(sage_attention=False))
+                        sage = build(sage_attention=True)
+                        self.assertEqual(sage['12'], baseline['12'])
+                        self.assertEqual(sage['11'], baseline['11'])
+                        self.assertNotIn('attention_backend', sage)
+                        first = sage.pop('sage_attention')
+                        self.assertEqual(first['class_type'], anti_jelly.SAGE_NODE)
+                        self.assertEqual(first['inputs']['sage_attention'], 'auto')
+                        previous = baseline['attention_backend']['inputs']['model'] if kitchen else (
+                            baseline['sparse_attention']['inputs']['model'] if sparse else baseline['8']['inputs']['model'])
+                        self.assertEqual(first['inputs']['model'], previous)
+                        key = 'sparse_attention' if sparse else '8'
+                        self.assertEqual(sage[key]['inputs']['model'], ['sage_attention', 0])
+                        sage[key]['inputs']['model'] = baseline[key]['inputs']['model']
+                        if kitchen:
+                            sage['attention_backend'] = baseline['attention_backend']
+                        if repair:
+                            self.assertEqual(sage.pop('tlu_sage'), {'class_type': anti_jelly.SAGE_NODE,
+                                'inputs': {'model': ['tlu_ffn', 0], 'sage_attention': 'auto'}})
+                            if sparse:
+                                self.assertEqual(sage['tlu_sparse']['inputs']['model'], ['tlu_sage', 0])
+                                sage['tlu_sparse']['inputs']['model'] = ['tlu_ffn', 0]
+                            else:
+                                for key in ('tlu_guider', 'tlu_sigmas'):
+                                    self.assertEqual(sage[key]['inputs']['model'], ['tlu_sage', 0])
+                                    sage[key]['inputs']['model'] = ['tlu_ffn', 0]
+                        self.assertEqual(sage, baseline)
+                        self.assertEqual(baseline, build(sage_attention=False, anti_jelly_sage=True))
+        with patch.object(server.backend, 'PORT', 8190):
+            with self.assertRaisesRegex(ValueError, '5070'):
+                server.graph_options({'sage_attention': True}, 15)
+        with self.assertRaisesRegex(ValueError, 'sage_attention'):
+            server.graph_options({'sage_attention': 'true'}, 15)
+
     def test_sage_capability_is_optional_and_checks_mode(self):
         info = node_info()
         anti_jelly.require_capability(info)

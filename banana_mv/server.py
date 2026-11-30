@@ -178,7 +178,7 @@ def preflight(cfg, graph):
     info = backend.comfy(cfg, '/object_info')
     if 'tlu_repair' in graph:
         anti_jelly.require_capability(info)
-    if 'tlu_sage' in graph:
+    if 'tlu_sage' in graph or 'sage_attention' in graph:
         anti_jelly.require_sage_capability(info)
     missing = sorted({n['class_type'] for n in graph.values()} - set(info))
     if missing:
@@ -231,6 +231,15 @@ def graph_options(req, seconds, segment=None, *, edited_prompt=False):
     repair_sage = req.get('anti_jelly_sage', False)
     if not isinstance(repair_sage, bool):
         raise ValueError('anti_jelly_sage 必須為布林值。')
+    sage = req.get('sage_attention', False)
+    if not isinstance(sage, bool):
+        raise ValueError('sage_attention 必須為布林值。')
+    if sage and backend.PORT != 8193:
+        raise ValueError('全域 SageAttention 目前只支援本機 5070。')
+    # Older saved jobs retain second-pass-only Sage. An explicit new switch
+    # takes precedence over the legacy setting, including explicit False.
+    if 'sage_attention' in req:
+        repair_sage = False
     if repair:
         anti_jelly.validate_request(req, local5070=backend.PORT == 8193)
     h3_nvfp4 = req.get('h3_nvfp4', False)
@@ -258,6 +267,7 @@ def graph_options(req, seconds, segment=None, *, edited_prompt=False):
             'kitchen_attention': req.get('kitchen_attention',req.get('acceleration',True)),
             'sparse_attention': req.get('sparse_attention',req.get('acceleration',True)),
             'motion_lora': req.get('motion_lora', True),
+            **({'sage_attention': True} if sage else {}),
             'director_mode': mode, 'intensity': req.get('intensity', 'high'),
             # 新的動作 LoRA 控制台；舊專案沒有這欄，照舊走 motion_lora。
             **({'action_loras': loras} if loras is not None else {}),
@@ -1175,7 +1185,7 @@ def start(req):
             graph['action_' + key] = {'class_type': 'LoraLoaderModelOnly', 'inputs': {'lora_name': name}}
     else:
         graph = build_workflow(images_comfy, 'preflight.wav', *size, plan[0]['model_frames'], '', seed, **options)
-    if options.get('anti_jelly') and req['plan_review'] and req.get('rewrite', True):
+    if (options.get('anti_jelly') or options.get('sage_attention')) and req['plan_review'] and req.get('rewrite', True):
         graph.update(build_workflow(images_comfy, 'preflight.wav', *size, plan[0]['model_frames'], '', seed, **options))
     preflight(cfg, graph)
     if req['director_schema'] == whole_song.VERSION and cfg.get('director35') is None and not req['plan_review'] and not source_plan:
@@ -1586,15 +1596,20 @@ class Handler(WebHandler):
                 return self.send_json({'local5070': False, 'available': False})
             try:
                 info = backend.comfy(backend.load_config(), '/object_info', timeout=8)
-                anti_jelly.require_capability(info)
-                try:
-                    anti_jelly.require_sage_capability(info)
-                    sage = {'sage_available': True}
-                except ValueError as error:
-                    sage = {'sage_available': False, 'sage_reason': str(error)}
-                return self.send_json({'local5070': True, 'available': True, **sage})
             except (ValueError, RuntimeError, OSError) as error:
-                return self.send_json({'local5070': True, 'available': False, 'reason': str(error)})
+                return self.send_json({'local5070': True, 'available': False, 'reason': str(error),
+                                       'sage_available': False, 'sage_reason': str(error)})
+            try:
+                anti_jelly.require_capability(info)
+                repair = {'available': True}
+            except ValueError as error:
+                repair = {'available': False, 'reason': str(error)}
+            try:
+                anti_jelly.require_sage_capability(info)
+                sage = {'sage_available': True}
+            except ValueError as error:
+                sage = {'sage_available': False, 'sage_reason': str(error)}
+            return self.send_json({'local5070': True, **repair, **sage})
         if url.path=='/api/mv/restart-capability':
             return self.send_json(restart_capability())
         if url.path=='/api/config':

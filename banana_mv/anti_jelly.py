@@ -74,7 +74,7 @@ def require_sage_capability(info):
     accepted = fields.get('required', {}) | fields.get('optional', {})
     if ('model' not in accepted or SAGE_MODE not in _combo_options(info, SAGE_NODE, 'sage_attention')
             or tuple(info.get(SAGE_NODE, {}).get('output', ())[:1]) != ('MODEL',)):
-        raise ValueError('第二輪 SageAttention 不可用：請更新 ComfyUI-KJNodes 並安裝相容的 SageAttention，重啟 ComfyUI，或取消 Sage 勾選。')
+        raise ValueError('H3 SageAttention 不可用：請更新 ComfyUI-KJNodes 並安裝相容的 SageAttention，重啟 ComfyUI，或取消 Sage 勾選。')
 
 
 def add_temporal_repair(graph, *, h3_nvfp4, native_sound, sparse_attention=False, sparse_final=False, sage_attention=False):
