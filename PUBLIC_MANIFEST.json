@@ -44,7 +44,7 @@
     },
     {
       "path": "banana_mv/core.py",
-      "sha256": "d680642be60726b58be362c0a79bee0a9dd80fc353b94c627bc357d41fbb74e4"
+      "sha256": "299de04eb93b21b5773ce7be12fd74b9f9df9744723e7d330732862b3c46d8a0"
     },
     {
       "path": "banana_mv/direction_contract.py",
@@ -112,7 +112,7 @@
     },
     {
       "path": "banana_mv/server.py",
-      "sha256": "50ad5cbe53bff2496543e924d8beef7464f8a2c1e74ae321aaad5bbef8db100e"
+      "sha256": "13475690441587aa020c24dd538b6b0a624be13c2da2cb6a22250675f77713d5"
     },
     {
       "path": "banana_mv/services.py",
@@ -148,7 +148,7 @@
     },
     {
       "path": "banana_mv/web/index.html",
-      "sha256": "bad370820f8607c4e8230e5b07889b9408d204bb8a5befe70eb008887acc8160"
+      "sha256": "0fc025868f38e173723ed82c1477f0c1f8a617c038b7fb24db183e4c6408eb8a"
     },
     {
       "path": "banana_mv/whole_song.py",
