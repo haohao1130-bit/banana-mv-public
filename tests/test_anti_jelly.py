@@ -164,6 +164,43 @@ class TemporalRepairTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'anti_jelly_sparse_final'):
             server.graph_options({'anti_jelly_sparse_final': 'true'}, 10)
 
+    def test_pass2_sage_preserves_sparse_tail_and_first_pass(self):
+        for sparse in (False, True):
+            for final in (False, True):
+                with self.subTest(sparse=sparse, final=final), patch.object(server.backend, 'PORT', 8193):
+                    req = dict(anti_jelly=True, anti_jelly_sparse=sparse, anti_jelly_sparse_final=final)
+                    def build(**flags):
+                        return build_workflow('ref.png', 'source.wav', 864, 480, align_frames(15 * 24),
+                                              'A shot', 70, **server.graph_options(dict(req, **flags), 15))
+                    baseline = build()
+                    self.assertEqual(baseline, build(anti_jelly_sage=False))
+                    sage = build(anti_jelly_sage=True)
+                    self.assertEqual(sage.pop('tlu_sage'), {'class_type': anti_jelly.SAGE_NODE,
+                        'inputs': {'model': ['tlu_ffn', 0], 'sage_attention': 'auto'}})
+                    if sparse:
+                        self.assertEqual(sage['tlu_sparse']['inputs']['model'], ['tlu_sage', 0])
+                        sage['tlu_sparse']['inputs']['model'] = ['tlu_ffn', 0]
+                    else:
+                        for key in ('tlu_guider', 'tlu_sigmas'):
+                            self.assertEqual(sage[key]['inputs']['model'], ['tlu_sage', 0])
+                            sage[key]['inputs']['model'] = ['tlu_ffn', 0]
+                    self.assertEqual(sage, baseline)
+                    self.assertEqual(build(anti_jelly=False), build(anti_jelly=False, anti_jelly_sage=True))
+        with self.assertRaisesRegex(ValueError, 'anti_jelly_sage'):
+            server.graph_options({'anti_jelly_sage': 'true'}, 15)
+
+    def test_sage_capability_is_optional_and_checks_mode(self):
+        info = node_info()
+        anti_jelly.require_capability(info)
+        with self.assertRaisesRegex(ValueError, 'SageAttention'):
+            anti_jelly.require_sage_capability(info)
+        info[anti_jelly.SAGE_NODE] = {'input': {'required': {
+            'model': ['MODEL'], 'sage_attention': [['disabled', 'auto']]}}, 'output': ['MODEL']}
+        anti_jelly.require_sage_capability(info)
+        info[anti_jelly.SAGE_NODE]['input']['required']['sage_attention'] = ['COMBO', {'options': ['disabled']}]
+        with self.assertRaisesRegex(ValueError, 'SageAttention'):
+            anti_jelly.require_sage_capability(info)
+
     def test_only_requested_feature_is_guarded(self):
         with patch.object(server.backend, 'PORT', 8190):
             self.assertNotIn('anti_jelly', server.graph_options({}, 15))

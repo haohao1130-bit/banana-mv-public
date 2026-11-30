@@ -178,6 +178,8 @@ def preflight(cfg, graph):
     info = backend.comfy(cfg, '/object_info')
     if 'tlu_repair' in graph:
         anti_jelly.require_capability(info)
+    if 'tlu_sage' in graph:
+        anti_jelly.require_sage_capability(info)
     missing = sorted({n['class_type'] for n in graph.values()} - set(info))
     if missing:
         raise ValueError('缺少節點，請重跑安裝並重啟：' + ', '.join(missing))
@@ -226,6 +228,9 @@ def graph_options(req, seconds, segment=None, *, edited_prompt=False):
     repair_sparse_final = req.get('anti_jelly_sparse_final', False)
     if not isinstance(repair_sparse_final, bool):
         raise ValueError('anti_jelly_sparse_final 必須為布林值。')
+    repair_sage = req.get('anti_jelly_sage', False)
+    if not isinstance(repair_sage, bool):
+        raise ValueError('anti_jelly_sage 必須為布林值。')
     if repair:
         anti_jelly.validate_request(req, local5070=backend.PORT == 8193)
     h3_nvfp4 = req.get('h3_nvfp4', False)
@@ -258,6 +263,7 @@ def graph_options(req, seconds, segment=None, *, edited_prompt=False):
             **({'action_loras': loras} if loras is not None else {}),
             **({'anti_jelly': True,
                 **({'anti_jelly_sparse': True} if repair_sparse else {}),
+                **({'anti_jelly_sage': True} if repair_sage else {}),
                 **({'anti_jelly_sparse_final': True} if repair_sparse and repair_sparse_final else {})} if repair else {}),
             **native}
 
@@ -1581,7 +1587,12 @@ class Handler(WebHandler):
             try:
                 info = backend.comfy(backend.load_config(), '/object_info', timeout=8)
                 anti_jelly.require_capability(info)
-                return self.send_json({'local5070': True, 'available': True})
+                try:
+                    anti_jelly.require_sage_capability(info)
+                    sage = {'sage_available': True}
+                except ValueError as error:
+                    sage = {'sage_available': False, 'sage_reason': str(error)}
+                return self.send_json({'local5070': True, 'available': True, **sage})
             except (ValueError, RuntimeError, OSError) as error:
                 return self.send_json({'local5070': True, 'available': False, 'reason': str(error)})
         if url.path=='/api/mv/restart-capability':

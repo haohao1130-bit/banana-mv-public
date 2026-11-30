@@ -5,6 +5,8 @@ CAPABILITY_NODE = 'BananaH3TLUCapability'
 FFN_NODE = 'MiniMaxChunkFeedForward'
 FFN_CHUNKS = 4
 FFN_THRESHOLD = 4096
+SAGE_NODE = 'PathchSageAttentionKJ'
+SAGE_MODE = 'auto'
 
 
 def validate_request(request, *, local5070):
@@ -66,7 +68,16 @@ def require_capability(info):
             raise ValueError(f'高速動態修復不支援 {name}.{field} = {value}。')
 
 
-def add_temporal_repair(graph, *, h3_nvfp4, native_sound, sparse_attention=False, sparse_final=False):
+def require_sage_capability(info):
+    """Check the optional KJ Sage interface; kernel availability is tested at runtime."""
+    fields = info.get(SAGE_NODE, {}).get('input', {})
+    accepted = fields.get('required', {}) | fields.get('optional', {})
+    if ('model' not in accepted or SAGE_MODE not in _combo_options(info, SAGE_NODE, 'sage_attention')
+            or tuple(info.get(SAGE_NODE, {}).get('output', ())[:1]) != ('MODEL',)):
+        raise ValueError('第二輪 SageAttention 不可用：請更新 ComfyUI-KJNodes 並安裝相容的 SageAttention，重啟 ComfyUI，或取消 Sage 勾選。')
+
+
+def add_temporal_repair(graph, *, h3_nvfp4, native_sound, sparse_attention=False, sparse_final=False, sage_attention=False):
     if h3_nvfp4 or native_sound:
         raise ValueError('高速動態修復目前只支援 PRISM INT8 的原音軌片段。')
 
@@ -81,6 +92,12 @@ def add_temporal_repair(graph, *, h3_nvfp4, native_sound, sparse_attention=False
     graph['tlu_ffn'] = node(FFN_NODE, model=['tlu_model', 0],
                             chunks=FFN_CHUNKS, seq_threshold=FFN_THRESHOLD)
     model_ref = ['tlu_ffn', 0]
+    if sage_attention:
+        # Native BlockSparseAttention wraps the previous attention override.
+        # Install Sage first so sparse-ineligible calls (including the dense tail)
+        # can fall back to Sage, without changing the first-pass model.
+        graph['tlu_sage'] = node(SAGE_NODE, model=model_ref, sage_attention=SAGE_MODE)
+        model_ref = ['tlu_sage', 0]
     if sparse_attention:
         graph['tlu_sparse'] = node(
             'BlockSparseAttention', model=model_ref,
