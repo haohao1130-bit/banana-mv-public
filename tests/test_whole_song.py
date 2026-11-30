@@ -12,6 +12,33 @@ class WholeSongTests(TestCase):
     setUp = test_plan_review.PlanReviewTests.setUp
     plan = test_plan_review.PlanReviewTests.plan
 
+    def test_authored_cast_is_in_h3_definitions_with_shifted_continuation_refs(self):
+        setup = '\n'.join((
+            '<Picture 1> = S1 = Vocalist',
+            '<Picture 2> = S2 = Dancer',
+            '<Picture 3> and <Picture 4> = S3 = Lead',
+            '<Picture 5> = Stage layout',
+        ))
+        req = {'whole_song_director': True}
+        segment = {
+            'start': 0, 'seconds': 15, 'fixed_reference_settings': setup,
+            'director_plan': {'shots': [
+                {'frame': 0, 'bindings': '', 'visual': 'The cast performs.'},
+                {'frame': 48, 'bindings': '', 'visual': 'Close-up of S3.'},
+            ]},
+        }
+        prompt = whole_song.h3_prompt(req, segment, 5, True)
+        definitions = prompt.split('\n\nsummary:', 1)[0]
+        self.assertIn('<Picture 1> is the supplied opening continuity frame.', definitions)
+        self.assertIn('S1 (Vocalist): <Picture 2>.', definitions)
+        self.assertIn('S2 (Dancer): <Picture 3>.', definitions)
+        self.assertIn('S3 (Lead): <Picture 4>, <Picture 5>.', definitions)
+        self.assertNotIn('<Picture 6>', definitions)
+        self.assertIn('one physical instance', definitions)
+        self.assertIn('explicitly scripted doubles', definitions)
+        self.assertIn('[Shot 2] At 00:02.000, Close-up of S3.', prompt)
+        self.assertNotIn('one physical instance', whole_song.h3_prompt({}, segment, 5, False))
+
     def test_single_call_from_audio_through_review_to_h3(self):
         self.job['request'].update(
             director_schema=whole_song.VERSION, audio_analysis=False, preview_zh=True,
@@ -165,6 +192,7 @@ class WholeSongTests(TestCase):
         system = calls[-1].args[1]
         batch = json.loads(calls[-1].args[2][0][1])
         self.assertIn('finished English H3 camera prose', system)
+        self.assertIn(whole_song.CAST_CONTINUITY, system)
         self.assertEqual([window['index'] for window in batch['clip_windows']], [7, 8, 9])
         self.assertEqual(batch['incoming_handoff'], 'Position after slot 6.')
         # The 35B keeps its own notes; Python adds a factual camera ledger.

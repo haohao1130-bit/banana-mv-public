@@ -49,6 +49,14 @@ No notes for a downstream writer, no commentary, no extra JSON fields required."
 
 
 BATCH_SIZE = 3
+CAST_CONTINUITY = (
+    'Use one physical instance of each established character within a continuous scene. '
+    'Multiple references assigned to the same character describe that same person. '
+    'A close-up or change of viewpoint follows the existing character from their established '
+    'position and ongoing movement. Keep that character\'s appearance on their own body '
+    'in both foreground and background. Offscreen characters continue their action offscreen. '
+    'Follow the authored cast and any explicitly scripted doubles, reflections or screen images.'
+)
 # Screenwriter rules adapted from the front-end "copy to AI" brief for the 35B
 # outline pass. Python owns the timeline; the outline never writes shots.
 OUTLINE_SYSTEM = """你是 BANANAMV 的編劇。你只寫「共同設定」與「逐段事件」，不寫鏡頭、切點、運鏡或英文提示詞；那是下一階段導演的工作。
@@ -168,7 +176,8 @@ def _slot_system(req, windows, setup):
         examples.insert(0, 'The reference examples below were retrieved from the validated BANANAMV index '
                            "for these windows' planned style. Use them for the level of detail instead "
                            'of guessing, but design your own shots for the current events.')
-    return '\n\n'.join([SLOT_SYSTEM + '\nSupported modes: ' + ', '.join(MODES), SHOT_CRAFT, *examples])
+    return '\n\n'.join([SLOT_SYSTEM + '\nSupported modes: ' + ', '.join(MODES),
+                         CAST_CONTINUITY, SHOT_CRAFT, *examples])
 
 
 def _visual(value, label, req, count, required=True):
@@ -285,12 +294,43 @@ def direct_script_prompt(req, segment, picture_count, tail):
     return normalize_mv_prompt(prompt, picture_count + int(bool(tail)))
 
 
+def _subject_definitions(setup):
+    # Only explicit role bindings describe characters. A scene or prop image
+    # belongs to its own shot instructions.
+    pictures_by_role = {}
+    names = {}
+    for line in setup.splitlines():
+        parts = _binding_parts(line) or ()
+        roles = [role for part in parts if (role := _role(part))]
+        if len(roles) == 1:
+            role = roles[0]
+            pictures = pictures_by_role.setdefault(role, {})
+            pictures.update(dict.fromkeys(_PICTURE_REF.findall(line)))
+            aliases = names.setdefault(role, {})
+            for part in parts:
+                if not _PICTURE_REF.search(part) and (name := _name(part)):
+                    aliases[name] = None
+    for role, picture in role_pictures(setup).items():
+        pictures_by_role.setdefault(role, {picture: None})
+
+    lines = [CAST_CONTINUITY]
+    if pictures_by_role:
+        lines.append('Apply these authored character references in every shot. Shot directions determine visibility and current appearance.')
+    for role, pictures in pictures_by_role.items():
+        aliases = ', '.join(names.get(role, ()))
+        label = f'{role} ({aliases})' if aliases else role
+        lines.append(f'{label}: {", ".join(pictures)}.')
+    return '\n'.join(lines)
+
+
 def h3_prompt(req, segment, picture_count, tail):
     row = segment['director_plan']
     overlap = segment.get('handoff_overlap_frames', 0) if tail else 0
     setup = segment.get('fixed_reference_settings', '')
     audio = '<Audio 1>: fully_copy. Preserve the supplied source track and its timing.'
     definitions = 'Apply the original-picture bindings and current appearance stated in each shot.'
+    if req.get('whole_song_director'):
+        definitions = _subject_definitions(setup)
     body = shot_text(row['shots'], overlap, include_bindings=True)
     values = [definitions, setup or 'Follow the assigned shots in order.',
               ('Preserve assigned reference facial identity. ' if req.get('face_identity', True) else '') + audio,
