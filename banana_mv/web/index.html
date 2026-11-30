@@ -133,12 +133,7 @@ body{max-width:980px}.workspaces{display:block}.workspaces>.workspace{order:0;ma
 <p id="action-lora-triggers" class="muted">自動觸發詞：無</p>
 </fieldset></details></div></details><details class="work-drawer" id="performance-tuning"><summary><span>注意力／效能調校</span><small id="performance-tuning-summary"></small></summary><div class="work-drawer-body"><label><input id="kitchen_attention" type="checkbox" checked> Kitchen INT8 注意力</label>
 <label><input id="sparse_attention" type="checkbox"> SOL 稀疏注意力</label>
-<div id="global-sage-settings" hidden>
-<label><input id="sage_attention" type="checkbox" checked> 全域 SageAttention 洩壓（實驗）</label>
-<p class="muted">兩輪 H3 採樣共用此開關。SOL 優先；Dense 使用 Sage Auto，第一輪暫代 Kitchen。關閉即恢復原算子；不需開啟退果凍。</p>
-<p id="sage-status" class="muted" role="status"></p>
-</div>
-<p class="muted">Sage 關閉時，Kitchen 與 SOL 可各自開關；三者都關可比較原生注意力品質。舊專案開啟與續跑沿用原設定。</p>
+<p class="muted">Kitchen 與 SOL 可各自開關；兩者都關可比較原生注意力品質。舊專案續跑沿用原設定。</p>
 <div id="fast-vsr-settings" hidden>
 <label><input id="fast-vsr" type="checkbox" aria-describedby="fast-vsr-help"> 快速出片（備用）｜480P 六步＋自動升 2K</label>
 <p id="fast-vsr-help" class="muted">適用於新專案。保留 480P 母片，合成完成後使用 RTX VSR 另存 2K 版。</p>
@@ -334,7 +329,7 @@ function updateWorkspaceSummaries(){
  $('director-tuning-summary').textContent=!on('rewrite')?'手動劇本':engine==='35b'?'35B｜'+val('director35-cpu-moe')+'層｜'+Number(val('director35-context'))/1024+'K'+(on('director35-mtp')?'｜MTP':''):'9B｜'+(on('lean_commission')?'精簡':'完整');
  $('director-analysis-summary').textContent=[on('audio_analysis')?'音樂':'',on('music_structure')?'結構':'',on('face_identity')?'身分':''].filter(Boolean).join('｜')||'未開啟';
  $('motion-tuning-summary').textContent=[on('lora_repair')&&Number(val('lora_repair_strength'))>0?'Motion Repair':'',on('anti-jelly')?'退果凍':'',on('anti-jelly-sparse')?'Sparse':''].filter(Boolean).join('｜')||'未開啟';
- $('performance-tuning-summary').textContent=[on('sage_attention')?'Sage':on('kitchen_attention')?'Kitchen':'',on('sparse_attention')?'SOL':'',on('fast-vsr')?'快速出片':''].filter(Boolean).join('｜')||'原生';
+ $('performance-tuning-summary').textContent=[on('kitchen_attention')?'Kitchen':'',on('sparse_attention')?'SOL':'',on('fast-vsr')?'快速出片':''].filter(Boolean).join('｜')||'原生';
  $('finishing-tuning-summary').textContent=[on('face_refine')?'救臉':'',on('upscale_1080p')?'2K':'',val('seed')?'固定 Seed':''].filter(Boolean).join('｜')||'預設';
 }
 $('form').addEventListener('change',updateWorkspaceSummaries);
@@ -976,10 +971,8 @@ $('director').addEventListener('change',syncProfessionalGuidance);
 syncProfessionalGuidance();
 const antiJellyBox = $('anti-jelly');
 const antiJellySparseBox = $('anti-jelly-sparse');
-const globalSageBox = $('sage_attention');
 const antiJellySparseFinalBox = $('anti-jelly-sparse-final');
 let antiJellyAvailable = false;
-let globalSageAvailable = false;
 function syncAntiJelly() {
   antiJellyBox.disabled = !antiJellyAvailable && !antiJellyBox.checked;
   antiJellySparseBox.disabled = !antiJellyAvailable || !antiJellyBox.checked;
@@ -990,25 +983,18 @@ async function checkAntiJelly() {
   const button = $('anti-jelly-check');
   button.disabled = true;
   antiJellyAvailable = false;
-  globalSageAvailable = false;
   syncAntiJelly();
   status.textContent = '正在檢查…';
-  $('sage-status').textContent = '正在檢查 Sage 節點…';
   try {
     const capability = await api('api/mv/anti-jelly-capability', {cache:'no-store'});
     $('anti-jelly-settings').hidden = !capability.local5070;
     if(!capability.local5070&&!directorEngineRestored){antiJellyBox.checked=false;antiJellySparseBox.checked=false;antiJellySparseFinalBox.checked=false;}
     antiJellyAvailable = capability.available === true;
-    globalSageAvailable = capability.sage_available === true;
-    $('global-sage-settings').hidden = !capability.local5070;
-    if(!capability.local5070)globalSageBox.checked=false;
-    $('sage-status').textContent = globalSageAvailable?'Sage 節點已找到（核心相容性待實跑）。':(capability.sage_reason||'Sage 節點未就緒，可取消勾選。');
     syncAntiJelly();
     status.textContent = capability.available ? '修復外掛已就緒・第二輪 FFN 洩壓閥 4 chunks。' : (capability.reason || '修復外掛不可用。');
     updateWorkspaceSummaries();
   } catch (error) {
     status.textContent = '檢查失敗：' + error.message;
-    $('sage-status').textContent = '檢查失敗：' + error.message;
   } finally {
     button.disabled = false;
   }
@@ -1040,7 +1026,7 @@ api('/banana35b/capability',{cache:'no-store'}).then(c=>{
 function h3Sampling(fast, resolution) {
   return {sampling_steps: fast ? 6 : resolution === '360p' ? 4 : Number($('sampling-steps').value)};
 }
-$('form').onsubmit=async e=>{e.preventDefault();if($('rewrite').checked&&directorCapabilityPending){showWorkspace('furnace');message('正在確認 35B 主導演是否就緒，請稍後回製作室再開始。');return;}const full=wholeSongDirector();const review=e.submitter?.id==='plan-first';const fast=fastVsrEnabled();const aspect=$('aspect').value;const width=Number($('width').value);const upscale=fast||$('upscale_1080p').checked;const repair=antiJellyBox.checked;if(globalSageBox.checked&&!globalSageAvailable){showWorkspace('furnace');message('全域 Sage 節點未就緒，請更新 KJNodes、檢查 SageAttention 套件後重啟 ComfyUI，或取消 Sage 勾選。');return;}if(repair&&!antiJellyAvailable){showWorkspace('furnace');message('修復外掛尚未就緒，請檢查外掛或取消勾選。');return;}showWorkspace('furnace');mobileJobStatus='preparing';renderComfyProgress();renderRecipe({status:'running'});$('output-location').hidden=true;setFurnace('planning','正在把圖片與歌曲藥材投入爐中。');busy(true);$('progress').max=1;$('progress').value=0;$('progress-label').textContent='整體進度：正在建立任務';$('current-activity').hidden=false;$('activity-text').textContent='正在上傳素材…';promptView.job=null;renderPrompts({id:'pending-upload',segments:[]});renderClipPreviews({id:'pending-upload',segments:[],status:'running'});renderFinalPreviews({});clearTimeout(timer);try{if($('music_structure').checked&&!$('audio_analysis').checked)throw Error('音樂結構分析需要開啟音樂分析引導。');await srtRead;validateImages();$('resume-project').hidden=true;$('project-summary').textContent='';$('job-seed').textContent='本次 Seed：建立任務後顯示';$('audio-summary').textContent='';$('director-summary').textContent='';$('event-plan-details').hidden=true;$('event-plan-text').textContent='';message('正在上傳圖片與歌曲…');const images=[];for(const item of activeImages())images.push(item.id?{id:item.id}:await upload(item.file));const pickAudio=async key=>$(key).files[0]?await upload($(key).files[0]):(restoredAudio[key]||null);const song=await pickAudio('song');if(!song)throw Error('請選擇原歌曲。');const vocal=await pickAudio('vocal');const effects=await pickAudio('effects');const j=await api('api/mv/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({plan_review:review,whole_song_director:full,project_name:$('project-name').value,image_id:images[0].id,image_ids:images.map(image=>image.id),song_id:song.id,vocal_id:vocal?.id,effects_id:effects?.id,mode:$('mode').value,aspect,width,...h3Sampling(fast,$('resolution').value),...(repair?{anti_jelly:true,anti_jelly_sparse:antiJellySparseBox.checked,anti_jelly_sparse_final:antiJellySparseBox.checked&&antiJellySparseFinalBox.checked}:{}),segment_seconds:Number($('segment').value),prompt:$('prompt').value,lyrics:$('lyrics').value,srt_reference:$('srt-reference').value,persistent_scene_state:false,rewrite_retries:Number($('rewrite_retries').value),rewrite:$('rewrite').checked,...rewriterOptions(),lean_commission:$('lean_commission')?.checked!==false,shared_setup:$('shared_setup')?.value||'',story_plan:$('rewrite').checked,direct_script:!$('rewrite').checked,project_scope:$('project_scope').value,audio_analysis:$('audio_analysis').checked,music_structure:$('music_structure').checked,face_identity:$('face_identity').checked,sage_attention:globalSageBox.checked,kitchen_attention:$('kitchen_attention').checked,sparse_attention:$('sparse_attention').checked,face_refine:$('face_refine').checked,upscale_1080p:upscale,upscale_resolution:1440,face_refine_reference:Number($('face_refine_reference').value),face_refine_reference_2:$('face_refine_reference_2').value ? Number($('face_refine_reference_2').value) : null,motion_lora:false,action_loras:actionLoras(),director:$('director').value,intensity:$('intensity').value,dynamic_cuts:$('dynamic_cuts').checked,seed:$('seed').value})});renderJobSeed(j);active=j.id;localStorage.setItem('banana_mv_job',active);poll();}catch(e){setFurnace('error','任務未能開始，請查看下方錯誤。');message(e.message);busy(false);}};
+$('form').onsubmit=async e=>{e.preventDefault();if($('rewrite').checked&&directorCapabilityPending){showWorkspace('furnace');message('正在確認 35B 主導演是否就緒，請稍後回製作室再開始。');return;}const full=wholeSongDirector();const review=e.submitter?.id==='plan-first';const fast=fastVsrEnabled();const aspect=$('aspect').value;const width=Number($('width').value);const upscale=fast||$('upscale_1080p').checked;const repair=antiJellyBox.checked;if(repair&&!antiJellyAvailable){showWorkspace('furnace');message('修復外掛尚未就緒，請檢查外掛或取消勾選。');return;}showWorkspace('furnace');mobileJobStatus='preparing';renderComfyProgress();renderRecipe({status:'running'});$('output-location').hidden=true;setFurnace('planning','正在把圖片與歌曲藥材投入爐中。');busy(true);$('progress').max=1;$('progress').value=0;$('progress-label').textContent='整體進度：正在建立任務';$('current-activity').hidden=false;$('activity-text').textContent='正在上傳素材…';promptView.job=null;renderPrompts({id:'pending-upload',segments:[]});renderClipPreviews({id:'pending-upload',segments:[],status:'running'});renderFinalPreviews({});clearTimeout(timer);try{if($('music_structure').checked&&!$('audio_analysis').checked)throw Error('音樂結構分析需要開啟音樂分析引導。');await srtRead;validateImages();$('resume-project').hidden=true;$('project-summary').textContent='';$('job-seed').textContent='本次 Seed：建立任務後顯示';$('audio-summary').textContent='';$('director-summary').textContent='';$('event-plan-details').hidden=true;$('event-plan-text').textContent='';message('正在上傳圖片與歌曲…');const images=[];for(const item of activeImages())images.push(item.id?{id:item.id}:await upload(item.file));const pickAudio=async key=>$(key).files[0]?await upload($(key).files[0]):(restoredAudio[key]||null);const song=await pickAudio('song');if(!song)throw Error('請選擇原歌曲。');const vocal=await pickAudio('vocal');const effects=await pickAudio('effects');const j=await api('api/mv/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({plan_review:review,whole_song_director:full,project_name:$('project-name').value,image_id:images[0].id,image_ids:images.map(image=>image.id),song_id:song.id,vocal_id:vocal?.id,effects_id:effects?.id,mode:$('mode').value,aspect,width,...h3Sampling(fast,$('resolution').value),...(repair?{anti_jelly:true,anti_jelly_sparse:antiJellySparseBox.checked,anti_jelly_sparse_final:antiJellySparseBox.checked&&antiJellySparseFinalBox.checked}:{}),segment_seconds:Number($('segment').value),prompt:$('prompt').value,lyrics:$('lyrics').value,srt_reference:$('srt-reference').value,persistent_scene_state:false,rewrite_retries:Number($('rewrite_retries').value),rewrite:$('rewrite').checked,...rewriterOptions(),lean_commission:$('lean_commission')?.checked!==false,shared_setup:$('shared_setup')?.value||'',story_plan:$('rewrite').checked,direct_script:!$('rewrite').checked,project_scope:$('project_scope').value,audio_analysis:$('audio_analysis').checked,music_structure:$('music_structure').checked,face_identity:$('face_identity').checked,sage_attention:false,kitchen_attention:$('kitchen_attention').checked,sparse_attention:$('sparse_attention').checked,face_refine:$('face_refine').checked,upscale_1080p:upscale,upscale_resolution:1440,face_refine_reference:Number($('face_refine_reference').value),face_refine_reference_2:$('face_refine_reference_2').value ? Number($('face_refine_reference_2').value) : null,motion_lora:false,action_loras:actionLoras(),director:$('director').value,intensity:$('intensity').value,dynamic_cuts:$('dynamic_cuts').checked,seed:$('seed').value})});renderJobSeed(j);active=j.id;localStorage.setItem('banana_mv_job',active);poll();}catch(e){setFurnace('error','任務未能開始，請查看下方錯誤。');message(e.message);busy(false);}};
 $('stop').onclick=async()=>{
  if(!active||$('stop').disabled)return;
  try{
@@ -1071,8 +1057,7 @@ restoreRewriterOptions(r);
 $('fast-vsr').checked=false;
 antiJellyBox.checked=r.anti_jelly===true;
 antiJellySparseBox.checked=r.anti_jelly_sparse===true;
-globalSageBox.checked=r.sage_attention===true;
-// Legacy second-pass-only settings remain on the saved job when resuming.
+// Legacy attention settings remain on the saved job when resuming.
 antiJellySparseFinalBox.checked=r.anti_jelly_sparse_final===true;
 syncAntiJelly();
 $('sampling-steps').value=(!r.h3_nvfp4&&[10,12].includes(r.sampling_steps))?String(r.sampling_steps):'10';
