@@ -9,6 +9,7 @@ from banana_mv.commission_guard import role_pictures
 from banana_mv.core import FPS, map_image_mentions, normalize_mv_prompt
 from banana_mv.director import INTENSITY, MODES, ORIGINAL_CUT_GUIDANCE
 from banana_mv.direction_contract import H3_SECTIONS, validate_h3_sections
+from banana_mv.director35 import DraftStreamInterrupted
 from banana_mv.lyrics_reference import clean_lyric_output, excerpt, vocal_timeline, OUTPUT_POLICY
 from banana_mv.mv_scope import clip_ending, ending_contract
 from banana_mv.scene_state import SceneStateError, atomic_json, digest, parse_object
@@ -94,7 +95,7 @@ OUTLINE_SYSTEM = """你是 BANANAMV 的編劇。你只寫「共同設定」與�
 
 參考索引：BANANAMV 有一份實拍驗證過的範例索引，列在 REFERENCE INDEX。不要盲猜拍法：段落的活動或曲風符合某一列時，把該列的關鍵字寫進 style（例如詠春對打寫「wing chun push hands」），Python 會在導演階段調出那份範例。沒有相符的就留空，導演會依通則寫。"""
 
-SLOT_SYSTEM = """Write shots for exactly one supplied clip window. Return one JSON object:
+SLOT_SYSTEM = """Write shots for every supplied clip window, in order. Return one JSON object:
 {"clips":[{"index":<slot index>,"handoff":"concise visible state at the cut out",
  "shots":[{"at":0,"mode":"story",
  "picture_bindings":"identity or current appearance unique to this shot",
@@ -104,8 +105,9 @@ setup applies throughout. Use original picture numbers and the requested
 one-based slot index. Put a shot at 0. Other shot starts are clip-local and must
 increase strictly below the window's duration.
 Python computes shot ends, overlap, media numbering and H3 fields.
-Continue ongoing action from incoming_handoff. Capture final positions, current
-appearance, props and ongoing motion for the next slot in one or two sentences.
+Continue the first supplied window from incoming_handoff. For each later window,
+continue from the preceding window's handoff in this response. Capture final
+positions, appearance, props and ongoing motion in one or two sentences.
 Start the clock at 0 for every slot, regardless of its index.
 Treat music cues as action or editing options; a beat does not require a cut.
 The window's planned keys are the outline's scene, cast, activity, style and end
@@ -119,8 +121,9 @@ Use measured or predicted music features as clues. Honor explicit SRT times and
 roles. Do not copy lyrics, recite them, or add subtitles. Untagged time does not
 imply silence. Do not invent heard sounds or new picture references.
 The supplied images and shared JSON describe fixed production context. Apply the
-outline's camera and motif notes where relevant. The final JSON supplies the only
-window to write. Optional reference examples illustrate detail only.
+outline's camera and motif notes where relevant. Write one complete clips entry
+for each window in the final JSON, in order, without skipping or repeating any.
+Optional reference examples illustrate detail only.
 Reserve the ending for its assigned slot. cast_bindings is the authoritative
 cast table. Name performers by their role label and original name. Never
 translate, swap or reassign them."""
@@ -383,27 +386,35 @@ def _repair_batch_json(raw, limit=LEGACY_BATCH_SIZE):
 
 
 class _ClipStream:
-    """Checkpoint only the first complete slot object in a formal response."""
+    """Commit each complete, ordered clip object as it arrives."""
 
-    _prefix = re.compile(r'^\s*(?:\x60\x60\x60(?:json)?\s*)?\{\s*"clips"\s*:\s*\[\s*[{]')
+    _prefix = re.compile(r'^\s*(?:\x60\x60\x60(?:json)?\s*)?\{\s*"clips"\s*:\s*\[\s*(?=\{)')
+    _separator = re.compile(r'\s*,\s*(?=\{)')
 
-    def __init__(self, accept):
+    def __init__(self, accept, limit):
         self.accept = accept
-        self.saved = False
+        self.limit = limit
+        self.saved = 0
+        self.cursor = None
         self.decoder = json.JSONDecoder()
 
     def feed(self, text):
-        if self.saved or '}' not in text:
+        if '}' not in text:
             return
-        match = self._prefix.match(text)
-        if not match:
-            return
-        try:
-            slot, _ = self.decoder.raw_decode(text, match.end() - 1)
-        except json.JSONDecodeError:
-            return
-        self.accept(slot)
-        self.saved = True
+        while self.saved < self.limit:
+            if self.cursor is None:
+                match = self._prefix.match(text)
+            else:
+                match = self._separator.match(text, self.cursor)
+            if not match:
+                return
+            try:
+                slot, end = self.decoder.raw_decode(text, match.end())
+            except json.JSONDecodeError:
+                return
+            self.accept(slot)
+            self.cursor = end
+            self.saved += 1
 
 
 def _recover_batch(work, label, previous_error):
@@ -605,7 +616,7 @@ def _shot_window(req, segment, window, ending):
     return local
 
 
-def _batch_shots(cfg, req, segments, originals, work, rewrite, task, fingerprint, progress, cancelled):
+def _stream_shots(cfg, req, segments, originals, work, rewrite, task, fingerprint, progress, cancelled):
     count = len(originals)
     work = Path(work)
     checkpoint = work / 'whole_song_checkpoint.json'
@@ -622,6 +633,13 @@ def _batch_shots(cfg, req, segments, originals, work, rewrite, task, fingerprint
     state.setdefault('notebook', [])
     accepted = state['accepted']
     pictures = _pictures(originals)
+
+    def save_outline():
+        atomic_json(work / 'outline.json', {
+            'input_sha256': fingerprint, 'setup': state['setup'],
+            'beats': state['beats'], 'beat_keys': state['beat_keys'],
+            'notes': [entry['text'] for entry in state['notebook'] if entry['after'] == 'outline'],
+        })
 
     def save():
         atomic_json(checkpoint, {'version': 1, 'input_sha256': fingerprint,
@@ -672,6 +690,7 @@ def _batch_shots(cfg, req, segments, originals, work, rewrite, task, fingerprint
             'Full SHOT-level script detected in every clip window: 35B outline skipped; '
             'your script is used as the outline.\n', encoding='utf-8')
         save()
+        save_outline()
     if not state['beats']:
         from banana_mv.director_examples import reference_index
         outline = direct(OUTLINE_SYSTEM + '\nSupported activities: ' + ', '.join(MODES)
@@ -702,6 +721,14 @@ def _batch_shots(cfg, req, segments, originals, work, rewrite, task, fingerprint
         if _note(outline.get('notebook')):
             state['notebook'].append({'after': 'outline', 'text': _note(outline.get('notebook'))})
         save()
+        save_outline()
+
+    if not (work / 'outline.json').is_file():
+        save_outline()
+    for number, clip in enumerate(accepted, 1):
+        path = work / f'seg_{number:02d}.json'
+        if not path.is_file():
+            atomic_json(path, {'index': number, **clip})
 
     shared_payload = {
         'shared_setup': state['setup'],
@@ -735,9 +762,11 @@ def _batch_shots(cfg, req, segments, originals, work, rewrite, task, fingerprint
         row, = slice_shots(shots, [seg])
         h3_prompt(req, {**seg, 'director_plan': row,
                         'fixed_reference_settings': state['setup']}, count, None)
-        accepted.append({'shots': shots, 'handoff': handoff})
+        saved = {'shots': shots, 'handoff': handoff}
+        accepted.append(saved)
         state['last_error'] = ''
         save()
+        atomic_json(work / f'seg_{number:02d}.json', {'index': number, **saved})
 
     try:
         if len(accepted) < len(segments):
@@ -751,30 +780,46 @@ def _batch_shots(cfg, req, segments, originals, work, rewrite, task, fingerprint
                 for clip in recovered['clips']:
                     accept(clip)
 
-        while len(accepted) < len(segments):
-            index = len(accepted)
-            number = index + 1
-            window = _shot_window(req, segments[index], task['clip_windows'][index], task['ending'])
-            if index < len(state['beat_keys']) and state['beat_keys'][index]:
-                window['planned'] = state['beat_keys'][index]
+        for attempt in range(2):
+            start = len(accepted)
+            if start == len(segments):
+                break
+            windows = []
+            for index in range(start, len(segments)):
+                window = _shot_window(req, segments[index], task['clip_windows'][index], task['ending'])
+                if index < len(state['beat_keys']) and state['beat_keys'][index]:
+                    window['planned'] = state['beat_keys'][index]
+                windows.append(window)
             local_task = {
                 'incoming_handoff': accepted[-1]['handoff'] if accepted else '',
-                'clip_windows': [window],
+                'clip_windows': windows,
             }
-            if examples := _slot_examples(req, [window], state['setup']):
+            if examples := _slot_examples(req, windows, state['setup']):
                 local_task['reference_examples'] = examples
             if state['last_error']:
                 local_task['previous_validation_error'] = state['last_error']
-            stream = _ClipStream(accept)
-            delivery = direct(_slot_system(), local_task, f'slots_{number:02d}_{number:02d}',
-                              shared=shared, stream=stream)
+            stream = _ClipStream(accept, len(windows))
+            try:
+                delivery = direct(_slot_system(), local_task,
+                                  f'slots_{start + 1:02d}_{len(segments):02d}',
+                                  shared=shared, stream=stream)
+            except DraftStreamInterrupted as error:
+                if len(accepted) == len(segments):
+                    break
+                number = len(accepted) + 1
+                if attempt:
+                    raise SceneStateError(f'35B 串流中斷，可從第 {number} 槽續跑。{error}') from error
+                state['last_error'] = str(error)[:1000]
+                save()
+                continue
             clips = delivery.get('clips')
             if clips is not None:
-                if not isinstance(clips, list) or len(clips) != 1:
-                    raise SceneStateError(f'本次只接受第 {number} 槽。')
-                if not stream.saved:
-                    accept(clips[0])
-            if len(accepted) < number:
+                if not isinstance(clips, list) or len(clips) > len(windows):
+                    raise SceneStateError(f'全曲拍攝稿第 {start + 1} 槽起交付格式不符。')
+                for clip in clips[stream.saved:]:
+                    accept(clip)
+            if len(accepted) < len(segments):
+                number = len(accepted) + 1
                 raise SceneStateError(f'全曲拍攝稿尚未完成。可從第 {number} 槽續跑。')
     except (ValueError, RuntimeError) as error:
         state['last_error'] = str(error)[:1000]
@@ -856,7 +901,7 @@ def ensure_whole_song_plan(cfg, req, segments, originals, work, rewrite, *, prog
             director_task['music']['time_basis'] = (
                 'Window boundaries, source notes, SRT, and global music cues are song-relative. '
                 'Music offsets within each window are clip-relative.')
-            setup, shots = _batch_shots(cfg, req, segments, originals, work, rewrite, director_task,
+            setup, shots = _stream_shots(cfg, req, segments, originals, work, rewrite, director_task,
                                         fingerprint, progress, cancelled)
         else:
             parts = [('text', json.dumps(director_task, ensure_ascii=False, separators=(',', ':')))] + _pictures(originals)

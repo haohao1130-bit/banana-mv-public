@@ -12,12 +12,18 @@ import sys
 import threading
 import time
 from contextlib import ExitStack, contextmanager
+from http.client import IncompleteRead
 from pathlib import Path
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 
 ROOT = Path(r'F:\BANANA35B')
 
 ISSUE_LOCK = threading.Lock()
+
+
+class DraftStreamInterrupted(RuntimeError):
+    """A streamed shot draft can resume from its last committed segment."""
 
 
 def record_issue(source, error, **context):
@@ -258,6 +264,11 @@ def stream_call(lab, msg, o, run, attempt, sampling, *, on_draft=None):
     kwargs = {'enable_thinking':thinking}
     reasoning_budget = o.get('reasoning_budget', -1) if thinking else 0
     _stats(stage='prefill',attempt=attempt+1,thinking=thinking,reasoning_budget=reasoning_budget,prompt_total=None,prompt_processed=None,prompt_cache=None,prompt_evaluated=None,prefill_tps=None,decode_tps=None,output_tokens=0,draft_n=None,draft_accepted=None,mtp_accept_pct=None,ttft_s=None)
+    max_tokens = o['max_tokens']
+    # Only the whole-song shot stream uses the remaining context for output.
+    long_draft = on_draft is not None and o.get('whole_song')
+    if long_draft:
+        max_tokens = o['ctx'] - 64
     if not o['vision']:
         rendered = lab.local_json('/apply-template',{'messages':msg,'chat_template_kwargs':kwargs,'add_generation_prompt':True})
         prompt = rendered.get('prompt')
@@ -265,14 +276,18 @@ def stream_call(lab, msg, o, run, attempt, sampling, *, on_draft=None):
         tokens = lab.local_json('/tokenize',{'content':prompt,'add_special':False,'parse_special':True}).get('tokens')
         if not isinstance(tokens,list):raise RuntimeError('無法取得 prompt tokens。')
         _stats(prompt_total=len(tokens))
-        if len(tokens)+o['max_tokens']+64>o['ctx']:
-            raise RuntimeError(f"Context 不足：{len(tokens)} + {o['max_tokens']} + 64 > {o['ctx']}。請增加 context 或減少生成上限。")
+        if long_draft:
+            max_tokens -= len(tokens)
+        if max_tokens < max(512, reasoning_budget + 1) or len(tokens) + max_tokens + 64 > o['ctx']:
+            raise RuntimeError(f"Context 不足：{len(tokens)} 個輸入 Tokens。請縮短輸入或提高 context。")
+    # With images, llama-server knows the actual multimodal token count and
+    # stops the slot at its context boundary with context shifting disabled.
+    _stats(budget=max_tokens)
     payload={'model':'banana35b','messages':msg,'stream':True,'stream_options':{'include_usage':True},'timings_per_token':True,'return_progress':True,
-             'max_tokens':o['max_tokens'],'temperature':float(sampling.get('temperature',.7)),
+             'max_tokens':max_tokens,'temperature':float(sampling.get('temperature',.7)),
              'top_p':float(sampling.get('top_p',.8)),'top_k':int(sampling.get('top_k',20)),
              'seed':o['seed'],'chat_template_kwargs':kwargs,
-             # Reuse the shared prefix (system rules, setup, outline) across batches
-             # and retries; only the changed tail is prefilled again.
+             # Keep prefix caching available if the shot stream needs to resume.
              'cache_prompt':True,
              'reasoning_budget_tokens':reasoning_budget}
     if reasoning_budget > 0:
@@ -318,8 +333,11 @@ def stream_call(lab, msg, o, run, attempt, sampling, *, on_draft=None):
     (run/f'attempt{attempt+1}_formal.txt').write_text(out,encoding='utf-8')
     lab.save(run/f'attempt{attempt+1}_metrics.json',metrics)
     # Preserve partial draft for diagnostics, never return it as completed work.
+    if long_draft and (finish == 'length' or not done and finish is None):
+        cause = '生成額度已滿' if finish == 'length' else 'SSE 提前中斷'
+        raise DraftStreamInterrupted(cause)
     if finish == 'length' and on_draft:
-        return out.strip(),metrics  # Completed slots were already validated and saved.
+        return out.strip(),metrics
     if finish == 'length' and thinking:
         return '',metrics
     if finish != 'stop':
@@ -539,4 +557,10 @@ def _request(cfg, system, parts, job_id, stopped, runtime):
                          guard=guard_path.read_text(encoding='utf-8')
                          if guard_path is not None and guard_path.is_file() else None)
         if stopped.is_set():raise InterruptedError('已停止35B。') from e
+        if cfg.get('_director35_draft_progress') and o.get('whole_song'):
+            connection_failed = (isinstance(e, (ConnectionError, TimeoutError, IncompleteRead))
+                                 or (isinstance(e, URLError) and not isinstance(e, HTTPError)
+                                     and isinstance(e.reason, OSError)))
+            if isinstance(e, DraftStreamInterrupted) or connection_failed:
+                raise DraftStreamInterrupted(f'{e}；紀錄 {run}') from e
         raise RuntimeError('35B 導演失敗（未切回9B）：'+str(e)+'；紀錄 '+str(run)) from e
