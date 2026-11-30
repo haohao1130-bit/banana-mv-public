@@ -154,6 +154,7 @@ class Director35Tests(unittest.TestCase):
 
     def test_stream_observer_receives_formal_text_before_length_exhaustion(self):
         observed = []
+        requests = []
         events = [
             {'choices': [{'delta': {'reasoning_content': 'hidden reasoning'}}]},
             {'choices': [{'delta': {'content': '<think>inline'}}]},
@@ -162,17 +163,27 @@ class Director35Tests(unittest.TestCase):
                           'finish_reason': 'length'}]},
         ]
         response = ''.join('data: ' + json.dumps(event) + '\n' for event in events)
+
+        def open_request(req, timeout):
+            requests.append(json.loads(req.data))
+            return io.BytesIO(response.encode())
+
         lab = SimpleNamespace(BASE='http://127.0.0.1:8091',
-                              OPENER=SimpleNamespace(open=lambda *a, **k: io.BytesIO(response.encode())),
+                              OPENER=SimpleNamespace(open=open_request),
                               STOP=SimpleNamespace(is_set=lambda: False),
                               save=lambda path, data: path.write_text(json.dumps(data), encoding='utf-8'))
-        opts = {'thinking': True, 'vision': True, 'max_tokens': 16384, 'seed': 42}
+        opts = {'thinking': True, 'vision': True, 'ctx': 32768, 'max_tokens': 16384,
+                'seed': 42, 'whole_song': True}
         with tempfile.TemporaryDirectory() as folder:
-            draft, metrics = director35.stream_call(
-                lab, [], opts, Path(folder), 0, {}, on_draft=observed.append)
+            path = Path(folder)
+            with self.assertRaisesRegex(director35.DraftStreamInterrupted, '生成額度已滿'):
+                director35.stream_call(lab, [], opts, path, 0, {}, on_draft=observed.append)
+            self.assertEqual((path/'attempt1_formal.txt').read_text(encoding='utf-8'), observed[-1])
+            metrics = json.loads((path/'attempt1_metrics.json').read_text())
         self.assertEqual(observed, ['{"clips":[', '{"clips":[{"index":1},'])
-        self.assertEqual(draft, observed[-1])
         self.assertEqual(metrics['finish_reason'], 'length')
+        self.assertEqual(requests[0]['max_tokens'], 32704)
+        self.assertTrue(requests[0]['stream'])
 
     def test_dashboard_uses_actual_stream_counters(self):
         with director35._STATS_LOCK:
