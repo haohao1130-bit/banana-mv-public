@@ -99,7 +99,7 @@ class WholeSongTests(TestCase):
         self.assertIn('Continue this shot already in progress.', prompts[2])
         self.assertIn('夕陽下揮手', prompts[2])
 
-    def test_35b_writes_all_slots_in_one_request_then_reuses_stored_plan(self):
+    def test_35b_writes_groups_with_shared_context_then_reuses_stored_plan(self):
         from banana_mv import director35
 
         total = 82.560
@@ -131,7 +131,8 @@ class WholeSongTests(TestCase):
                            if i == 0 else {'activity': 'moonwalking'} if i == 1 else {})}
                        for i in range(9)],
              'notebook': '第一人稱迎擊留到第 8 段；甩外套母題在第 9 段回收。'},
-            {'clips': clips},
+            {'clips': clips[:7]},
+            {'clips': clips[7:]},
         ]
         analysis = {'pulse': None}
         evidence = {'transient_candidates_s': [1.25], 'relative_energy': 'high',
@@ -141,7 +142,7 @@ class WholeSongTests(TestCase):
             server, 'segment_evidence', return_value=evidence
         ):
             self.plan()
-        self.assertEqual(self.model.call_count, 2)
+        self.assertEqual(self.model.call_count, 3)
         calls = self.model.call_args_list
         task = json.loads(calls[0].args[2][0][1])
         self.assertIn('<Picture 1> = 西索', task['author_setup'])
@@ -163,7 +164,7 @@ class WholeSongTests(TestCase):
         self.assertTrue(any(kind == 'image' for kind, _ in prefix))
         self.assertIn('whole_song_outline', json.loads(prefix[-1][1]))
         self.assertNotIn('whole_song_outline', first_batch)
-        self.assertEqual([window['index'] for window in first_batch['clip_windows']], list(range(1, 10)))
+        self.assertEqual([window['index'] for window in first_batch['clip_windows']], list(range(1, 8)))
         self.assertEqual(first_batch['incoming_handoff'], '')
         first, second = first_batch['clip_windows'][:2]
         self.assertEqual(first['srt'][-1]['clip_end'], 10.0)
@@ -201,7 +202,10 @@ class WholeSongTests(TestCase):
         self.assertIn(whole_song.CAST_CONTINUITY, system)
         self.assertEqual(json.loads(prefix[-1][1])['outline_notes'],
                          ['第一人稱迎擊留到第 8 段；甩外套母題在第 9 段回收。'])
-        prior, last_window = batch['clip_windows'][-2:]
+        self.assertEqual(calls[1].args[2][:-1], calls[2].args[2][:-1])
+        self.assertEqual(batch['required_clip_indices'], [8, 9])
+        self.assertEqual(batch['incoming_handoff'], 'Position after slot 7.')
+        prior, last_window = batch['clip_windows']
         self.assertEqual(last_window['srt'][0]['clip_start'], 0.25)
         self.assertEqual(last_window['predicted_downbeats_s'], [0])
         self.assertAlmostEqual(prior['ending']['settle_by'],
@@ -238,7 +242,7 @@ class WholeSongTests(TestCase):
                 stack.enter_context(mock.patch.object(obj, name, value))
             server.worker(approved, self.cfg, self.images, self.root/'song.wav', self.root/'song.wav')
         self.assertEqual(approved['status'], 'done', approved.get('error'))
-        self.assertEqual(self.model.call_count, 2)
+        self.assertEqual(self.model.call_count, 3)
         self.assertEqual(self.queue.call_count, 9)
         self.assertEqual(server.graph_options(req, 10, self.job['segments'][0])['director_mode'], 'dance')
 
@@ -327,11 +331,11 @@ class WholeSongTests(TestCase):
                 prefix.extend((system, parts[:-1]))
             self.assertEqual([system, parts[:-1]], prefix)
             if start > 1:
-                self.assertEqual(payload['incoming_handoff'], 'Position 8')
+                self.assertEqual(payload['incoming_handoff'], f'Position {start - 1}')
             self.assertNotIn('Handheld shot', json.dumps(payload))
             draft = '{"clips":['
             for number in numbers:
-                if number == 9 and start == 1:
+                if number == 9 and start == 8:
                     cfg['_director35_draft_progress'](draft + ',{"index":9')
                     self.assertFalse((self.work/'seg_09.json').exists())
                     raise whole_song.DraftStreamInterrupted('生成額度已滿')
@@ -351,7 +355,7 @@ class WholeSongTests(TestCase):
         args = (self.cfg, req, slots, self.images, self.work, self.model)
         plan = whole_song.ensure_whole_song_plan(*args)
         self.assertEqual(len(plan['segments']), 14)
-        self.assertEqual(seen, ['outline', list(range(1, 15)), list(range(9, 15))])
+        self.assertEqual(seen, ['outline', list(range(1, 8)), list(range(8, 15)), list(range(9, 15))])
         self.assertIn('Handheld shot 7', plan['segments'][6]['event'])
 
     def test_35b_resumes_after_clean_eos_with_only_the_first_clip(self):
@@ -373,17 +377,21 @@ class WholeSongTests(TestCase):
             self.assertEqual(payload['required_clip_indices'], indices)
             if len(calls) == 2:
                 draft = json.dumps({'clips': clips[:1]})
-            else:
+            elif len(calls) == 3:
                 self.assertTrue((self.work/'seg_01.json').is_file())
                 self.assertEqual(payload['incoming_handoff'], 'Position 1')
                 self.assertIn('提早交稿', payload['previous_validation_error'])
-                draft = json.dumps({'clips': clips[1:]})
+                draft = json.dumps({'clips': clips[1:7]})
+            else:
+                self.assertEqual(payload['incoming_handoff'], 'Position 7')
+                self.assertNotIn('previous_validation_error', payload)
+                draft = json.dumps({'clips': clips[7:]})
             cfg['_director35_draft_progress'](draft)
             return draft
 
         plan = whole_song.ensure_whole_song_plan(self.cfg, req, slots, self.images, self.work, rewrite)
         self.assertEqual(len(plan['segments']), 14)
-        self.assertEqual(calls, [list(range(1, 15)), list(range(1, 15)), list(range(2, 15))])
+        self.assertEqual(calls, [list(range(1, 15)), list(range(1, 8)), list(range(2, 8)), list(range(8, 15))])
 
     def test_35b_recovers_last_clip_written_outside_the_array(self):
         clips = [{'index': i, 'handoff': f'Position {i}',

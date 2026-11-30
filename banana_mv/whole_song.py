@@ -50,6 +50,7 @@ No notes for a downstream writer, no commentary, no extra JSON fields required."
 
 
 LEGACY_BATCH_SIZE = 3
+SHOT_GROUP_SIZE = 7
 CAST_CONTINUITY = (
     'Use one physical instance of each established character within a continuous scene. '
     'Multiple references assigned to the same character describe that same person. '
@@ -782,51 +783,55 @@ def _stream_shots(cfg, req, segments, originals, work, rewrite, task, fingerprin
                 for clip in recovered['clips']:
                     accept(clip)
 
-        for attempt in range(2):
-            start = len(accepted)
-            if start == len(segments):
-                break
-            windows = []
-            for index in range(start, len(segments)):
-                window = _shot_window(req, segments[index], task['clip_windows'][index], task['ending'])
-                if index < len(state['beat_keys']) and state['beat_keys'][index]:
-                    window['planned'] = state['beat_keys'][index]
-                windows.append(window)
-            local_task = {
-                'incoming_handoff': accepted[-1]['handoff'] if accepted else '',
-                'required_clip_indices': [window['index'] for window in windows],
-                'clip_windows': windows,
-            }
-            if examples := _slot_examples(req, windows, state['setup']):
-                local_task['reference_examples'] = examples
-            if state['last_error']:
-                local_task['previous_validation_error'] = state['last_error']
-            stream = _ClipStream(accept, len(windows))
-            try:
-                delivery = direct(_slot_system(), local_task,
-                                  f'slots_{start + 1:02d}_{len(segments):02d}',
-                                  shared=shared, stream=stream)
-                clips = delivery.get('clips')
-                if clips is not None:
-                    if not isinstance(clips, list) or len(clips) > len(windows):
-                        raise SceneStateError(f'全曲拍攝稿第 {start + 1} 槽起交付格式不符。')
-                    for clip in clips[stream.saved:]:
-                        accept(clip)
-                if len(accepted) < len(segments):
-                    if clips is None and not stream.saved:
-                        raise SceneStateError(f'35B 未交付分鏡，可從第 {start + 1} 槽續跑。')
-                    raise DraftStreamInterrupted(
-                        f'35B 提早交稿，已存 {len(accepted)}/{len(segments)} 槽'
-                    )
-                break
-            except DraftStreamInterrupted as error:
-                if len(accepted) == len(segments):
+        # Keep the same segment boundaries when resuming partway through a group.
+        group_start = (len(accepted) // SHOT_GROUP_SIZE) * SHOT_GROUP_SIZE
+        for group_start in range(group_start, len(segments), SHOT_GROUP_SIZE):
+            stop = min(group_start + SHOT_GROUP_SIZE, len(segments))
+            for attempt in range(2):
+                start = len(accepted)
+                if start == stop:
                     break
-                number = len(accepted) + 1
-                if attempt:
-                    raise SceneStateError(f'{error}。可從第 {number} 槽續跑。') from error
-                state['last_error'] = str(error)[:1000]
-                save()
+                windows = []
+                for index in range(start, stop):
+                    window = _shot_window(req, segments[index], task['clip_windows'][index], task['ending'])
+                    if index < len(state['beat_keys']) and state['beat_keys'][index]:
+                        window['planned'] = state['beat_keys'][index]
+                    windows.append(window)
+                local_task = {
+                    'incoming_handoff': accepted[-1]['handoff'] if accepted else '',
+                    'required_clip_indices': [window['index'] for window in windows],
+                    'clip_windows': windows,
+                }
+                if examples := _slot_examples(req, windows, state['setup']):
+                    local_task['reference_examples'] = examples
+                if state['last_error']:
+                    local_task['previous_validation_error'] = state['last_error']
+                stream = _ClipStream(accept, len(windows))
+                try:
+                    delivery = direct(_slot_system(), local_task,
+                                      f'slots_{start + 1:02d}_{stop:02d}',
+                                      shared=shared, stream=stream)
+                    clips = delivery.get('clips')
+                    if clips is not None:
+                        if not isinstance(clips, list) or len(clips) > len(windows):
+                            raise SceneStateError(f'全曲拍攝稿第 {start + 1} 槽起交付格式不符。')
+                        for clip in clips[stream.saved:]:
+                            accept(clip)
+                    if len(accepted) < stop:
+                        if clips is None and not stream.saved:
+                            raise SceneStateError(f'35B 未交付分鏡，可從第 {start + 1} 槽續跑。')
+                        raise DraftStreamInterrupted(
+                            f'35B 提早交稿，已存 {len(accepted)}/{len(segments)} 槽'
+                        )
+                    break
+                except DraftStreamInterrupted as error:
+                    if len(accepted) == stop:
+                        break
+                    number = len(accepted) + 1
+                    if attempt:
+                        raise SceneStateError(f'{error}。可從第 {number} 槽續跑。') from error
+                    state['last_error'] = str(error)[:1000]
+                    save()
     except (ValueError, RuntimeError) as error:
         state['last_error'] = str(error)[:1000]
         save()
