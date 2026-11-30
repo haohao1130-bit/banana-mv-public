@@ -122,7 +122,9 @@ roles. Do not copy lyrics, recite them, or add subtitles. Untagged time does not
 imply silence. Do not invent heard sounds or new picture references.
 The supplied images and shared JSON describe fixed production context. Apply the
 outline's camera and motif notes where relevant. Write one complete clips entry
-for each window in the final JSON, in order, without skipping or repeating any.
+for each window in the final JSON, following required_clip_indices exactly.
+After each non-final entry, write a comma and continue with the next index.
+Close the clips array and end the response only after the last required index.
 Optional reference examples illustrate detail only.
 Reserve the ending for its assigned slot. cast_bindings is the authoritative
 cast table. Name performers by their role label and original name. Never
@@ -792,6 +794,7 @@ def _stream_shots(cfg, req, segments, originals, work, rewrite, task, fingerprin
                 windows.append(window)
             local_task = {
                 'incoming_handoff': accepted[-1]['handoff'] if accepted else '',
+                'required_clip_indices': [window['index'] for window in windows],
                 'clip_windows': windows,
             }
             if examples := _slot_examples(req, windows, state['setup']):
@@ -803,24 +806,27 @@ def _stream_shots(cfg, req, segments, originals, work, rewrite, task, fingerprin
                 delivery = direct(_slot_system(), local_task,
                                   f'slots_{start + 1:02d}_{len(segments):02d}',
                                   shared=shared, stream=stream)
+                clips = delivery.get('clips')
+                if clips is not None:
+                    if not isinstance(clips, list) or len(clips) > len(windows):
+                        raise SceneStateError(f'全曲拍攝稿第 {start + 1} 槽起交付格式不符。')
+                    for clip in clips[stream.saved:]:
+                        accept(clip)
+                if len(accepted) < len(segments):
+                    if clips is None and not stream.saved:
+                        raise SceneStateError(f'35B 未交付分鏡，可從第 {start + 1} 槽續跑。')
+                    raise DraftStreamInterrupted(
+                        f'35B 提早交稿，已存 {len(accepted)}/{len(segments)} 槽'
+                    )
+                break
             except DraftStreamInterrupted as error:
                 if len(accepted) == len(segments):
                     break
                 number = len(accepted) + 1
                 if attempt:
-                    raise SceneStateError(f'35B 串流中斷，可從第 {number} 槽續跑。{error}') from error
+                    raise SceneStateError(f'{error}。可從第 {number} 槽續跑。') from error
                 state['last_error'] = str(error)[:1000]
                 save()
-                continue
-            clips = delivery.get('clips')
-            if clips is not None:
-                if not isinstance(clips, list) or len(clips) > len(windows):
-                    raise SceneStateError(f'全曲拍攝稿第 {start + 1} 槽起交付格式不符。')
-                for clip in clips[stream.saved:]:
-                    accept(clip)
-            if len(accepted) < len(segments):
-                number = len(accepted) + 1
-                raise SceneStateError(f'全曲拍攝稿尚未完成。可從第 {number} 槽續跑。')
     except (ValueError, RuntimeError) as error:
         state['last_error'] = str(error)[:1000]
         save()
