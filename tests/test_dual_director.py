@@ -94,3 +94,50 @@ class DualDirectorTests(TestCase):
                 server, 'route_director', side_effect=lambda req: dict(req, director_engine='9b')):
             with self.assertRaisesRegex(ValueError, '不會自動降級'):
                 server.start({'dual_director': True})
+
+    def test_native_writer_uses_ordinary_config_and_immutable_local_plan(self):
+        req = dict(self.req, dual_director_version=2)
+        self.seg['motion_frames'] = ['f3', 'f2', 'f1', 'f0']
+        self.seg['previous_end_state'] = {'pose': 'moving'}
+        self.seg['dual_director_cache'] = {'event': 'OLD WATER'}
+        source = copy.deepcopy(self.seg['director_plan'])
+        defaults = {'rewriter': {'model': 'native9b', 'thinking': False,
+                                 'max_length': 8192, 'temperature': 0.7, 'top_p': 0.8}}
+        def writer(cfg, local_req, seg, originals, tail, rewrite, progress):
+            self.assertNotIn('director35', cfg)
+            self.assertNotIn('_director35_server', cfg)
+            self.assertEqual(cfg['rewriter'], defaults['rewriter'])
+            self.assertEqual(seg['motion_frames'], ['f3', 'f2', 'f1', 'f0'])
+            self.assertEqual(seg['previous_end_state'], {'pose': 'moving'})
+            self.assertEqual(originals, ['one', 'two'])
+            self.assertEqual(tail, 'f4')
+            self.assertTrue(local_req['lean_commission'])
+            self.assertFalse(local_req['story_plan'])
+            self.assertEqual(seg['director_plan']['handoff_version'], 1)
+            self.assertIn('S1 pivots', seg['director_plan']['event'])
+            self.assertNotIn('OLD WATER', seg['director_plan']['event'])
+            seg['end_state'] = {'pose': 'settled'}
+            seg['prompt_profile'] = {'writer_calls': 1}
+            return 'NATIVE H3'
+        with mock.patch('banana_mv.services.load_config', return_value=defaults), mock.patch(
+                'banana_mv.shoot_plan.write_shoot_prompt', side_effect=writer) as write:
+            prompt = server.local_prompt(self.cfg, req, self.seg, ['one', 'two'], 'f4')
+        self.assertEqual(prompt, 'NATIVE H3')
+        self.assertEqual(write.call_count, 1)
+        self.assertEqual(self.seg['director_plan'], source)
+        self.assertEqual(self.seg['end_state'], {'pose': 'settled'})
+        self.assertEqual(self.seg['prompt_profile']['source'], 'dual_director_native_9b')
+
+    def test_resume_migrates_only_unapproved_old_dual(self):
+        self.seg['dual_director_cache'] = {'event': 'OLD WATER'}
+        job = {'request': dict(self.req), 'segments': [self.seg]}
+        approved = copy.deepcopy(job)
+        approved['plan_approved'] = 'digest'
+        self.assertFalse(dual_director.upgrade_unapproved(approved))
+        self.assertIn('dual_director_cache', approved['segments'][0])
+        self.assertTrue(dual_director.upgrade_unapproved(job))
+        self.assertTrue(dual_director.native_mode(job['request']))
+        self.assertNotIn('dual_director_cache', self.seg)
+        self.assertEqual(self.seg['legacy_dual_director_cache']['event'], 'OLD WATER')
+        self.assertTrue(self.seg['refresh_prompt'])
+        self.assertFalse(dual_director.upgrade_unapproved(job))

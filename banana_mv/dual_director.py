@@ -138,3 +138,79 @@ def prepare(cfg, req, segment, work, rewrite, cancelled=None):
         }
         return True
     raise SceneStateError(f'第 {segment["index"] + 1} 段 9B 細節稿失敗（已重試一次）：{error}')
+
+
+# V1 remains readable for previously approved and promoted projects. New
+# projects use the native Ref2VA writer, after the actual previous clip exists.
+NATIVE_VERSION = 2
+
+
+def native_mode(req):
+    return req.get('dual_director') is True and req.get('dual_director_version') == NATIVE_VERSION
+
+
+def native_config(cfg):
+    from banana_mv import services
+    result = dict(cfg)
+    result.pop('director35', None)
+    result.pop('_director35_server', None)
+    # The 35B UI thinking/budget must not leak into the 9B stage. Restore
+    # the same saved local rewriter settings as an ordinary non-thinking job.
+    result['rewriter'] = dict(services.load_config()['rewriter'], thinking=False)
+    result['free_after_rewrite'] = True
+    return result
+
+
+def native_segment(req, segment, originals, tail, cfg, rewrite, progress=None):
+    """Adapt a saved 35B slot to the existing native clip-writer contract."""
+    from banana_mv.shoot_plan import write_shoot_prompt
+    source = segment['director_plan']
+    # Keep the authoritative plan immutable for review, resume and retakes.
+    # The local event explicitly retains its camera plan and clip-local cuts.
+    event = ('35B APPROVED SHOOTING PLAN FOR THIS CLIP ONLY. Preserve the planned '
+             'shot order, cut times, visible cast, scene, action and vocal handoffs. '
+             'Implement these directions as one concise native H3 prompt; do not '
+             'append a paraphrase or replay an action. Only add useful physical '
+             'detail within the planned shot.\\n' +
+             whole_song.shot_text(source['shots'], include_bindings=True))
+    # Canonicalize role-first explicit bindings for the ordinary writer's
+    # name-based reference handling without modifying the saved shared setup.
+    fixed = re.sub(r'(?m)^(\\s*<Picture \\d+>\\s*)[=＝]\\s*(S[1-9]\\d*)\\s*[=＝]\\s*([^：:\\n=＝]+)(?=[:：]|$)',
+                   lambda m: m[1] + ' = ' + m[3].strip() + ' = ' + m[2],
+                   segment.get('fixed_reference_settings', ''))
+    candidate = dict(segment, fixed_reference_settings=fixed,
+                     director_plan=dict(source, event=event, handoff_version=1))
+    local_req = dict(req, director_engine='9b', rewriter_thinking=False,
+                     lean_commission=True, story_plan=False,
+                     shared_setup=fixed or req.get('shared_setup', ''))
+    prompt = write_shoot_prompt(native_config(cfg), local_req, candidate,
+                                originals, tail, rewrite, progress)
+    # Copy only writer diagnostics/state, never the temporary adapter plan.
+    for key in ('director_mode', 'body_form', 'motion_frames_to_9b',
+                'withheld_pictures', 'commission_words', 'writer_rejections',
+                'commission_guard_warnings', 'commission_guard_errors',
+                'lyric_reference_cleanup', 'end_state', 'prompt_profile'):
+        if key in candidate:
+            segment[key] = candidate[key]
+        else:
+            segment.pop(key, None)
+    segment['prompt_profile'] = dict(segment.get('prompt_profile', {}),
+                                     source='dual_director_native_9b')
+    return prompt
+
+
+def upgrade_unapproved(job):
+    """Resume unfinished V1 work with V2; never mutate an approved recipe."""
+    req = job['request']
+    if (not req.get('dual_director') or native_mode(req) or
+            req.get('prompt_source_job') or req.get('plan_review') or
+            job.get('plan_approved')):
+        return False
+    req.update(dual_director_version=NATIVE_VERSION, lean_commission=True)
+    job.pop('dual_director_progress', None)
+    for seg in job['segments']:
+        if 'dual_director_cache' in seg:
+            seg['legacy_dual_director_cache'] = seg.pop('dual_director_cache')
+        if seg.get('status') != 'done':
+            seg['refresh_prompt'] = True
+    return True

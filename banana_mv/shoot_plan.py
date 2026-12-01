@@ -1118,7 +1118,7 @@ def _write_lean_prompt(cfg, req, segment, originals, tail, rewrite, progress,
             prompt = normalize_mv_prompt(assemble(body, bool(tail)) if generic35 else body, len(refs))
             if len(originals) > 1 and not re.search(r'<Picture \d+>', prompt):
                 raise SceneStateError('多圖拍攝稿缺少原始圖片綁定。')
-            if vocals:
+            if vocals or req.get('dual_director_version') == 2:
                 prompt, removed = clean_lyric_output(prompt, dict(req, lyrics_reference_version=2))
                 segment['lyric_reference_cleanup'] = {'removed_spans': removed}
                 prompt = _apply_source_performance(prompt, vocals, context.get('fixed_reference_settings', ''))

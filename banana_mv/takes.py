@@ -714,11 +714,26 @@ def retake_worker(job,cfg,song,drive,batch,old_status,originals=None):
                 app.write_state(job)
                 candidate=copy.deepcopy(seg)
                 frozen=job['request'].get('whole_song_director')
+                from banana_mv.dual_director import native_mode
+                native_dual = native_mode(job['request'])
                 if frozen:
                     candidate['handoff_overlap_frames']=overlap
+                if native_dual:
+                    candidate.pop('motion_frames', None)
+                    candidate.pop('previous_end_state', None)
+                    candidate.pop('end_state', None)
+                    if first:
+                        if overlap:
+                            candidate['motion_frames']=[str(path) for path in guide_paths[1:]]
+                        # The adopted visual frames are authoritative; avoid
+                        # stale END_STATE from a different take.
+                        prior = segment(job,i-1)
+                        if previous == 'original' or (previous == 'current' and prior.get('selected_take','original') == 'original'):
+                            candidate['previous_end_state']=prior.get('end_state')
                 prompt=app.local_prompt(cfg,job['request'],candidate,originals,
                                         (anchor if frozen else frame) if first else None)
-                take['prompt_source']='saved_whole_song_plan' if frozen else 'fresh_9b_from_current_commission'
+                take['prompt_source']=('fresh_9b_from_35b_plan' if native_dual else
+                                       'saved_whole_song_plan' if frozen else 'fresh_9b_from_current_commission')
                 take['prompt_profile']=candidate.get('prompt_profile',{})
             (output('prompt.txt')).write_text(prompt,encoding='utf-8')
             take['status']='generating'
