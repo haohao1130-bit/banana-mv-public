@@ -401,17 +401,21 @@ def song_session(cfg, cancelled=None):
         yield dict(cfg, _director35_server=runtime)
 
 
-def _released_gpu(lab, before, timeout=30):
+def _wait_for_port_release(lab, timeout=30):
+    """Check actual server teardown, never infer it from free VRAM."""
     deadline = time.monotonic() + timeout
-    while True:
-        after = lab.gpu()
-        if after['free_mib'] >= before['free_mib'] - 256 and not lab.port_in_use(8091):
-            return after
+    while lab.port_in_use(8091):
         if time.monotonic() >= deadline:
-            raise RuntimeError(
-                f"35B 顯存未回收，停止提交 H3（原空閒 {before['free_mib']} MiB，"
-                f"目前 {after['free_mib']} MiB）。")
+            raise RuntimeError('35B 連接埠 8091 尚未釋放，停止提交 H3。')
         time.sleep(.5)
+
+
+def _record_gpu(lab, path):
+    """Transition VRAM samples are diagnostic only."""
+    try:
+        lab.save(path, lab.gpu())
+    except Exception:
+        pass
 
 
 @contextmanager
@@ -458,12 +462,9 @@ def _running_server(cfg, lab, p, argv, run, stopped, cancelled):
             raise InterruptedError('已停止35B。')
         guard()
         backend.comfy(cfg,'/free',{'unload_models':True,'free_memory':True},timeout=30)
-        until=time.monotonic()+30
-        while lab.gpu()['free_mib']<10500:
-            if stopped.wait(1):raise InterruptedError('已停止35B。')
-            if time.monotonic()>until:raise RuntimeError('顯存未回收至10500 MiB；停止35B。')
-        before = lab.gpu()
-        lab.save(run/'gpu_before.json', before)
+        # Keep model unload and queue protection, without a fixed VRAM gate.
+        guard()
+        _record_gpu(lab, run/'gpu_before.json')
         with (run/'llama_server.log').open('wb') as log:
             if stopped.is_set() or (cancelled and cancelled()):raise InterruptedError('已停止35B。')
             process = subprocess.Popen(argv, cwd=p.parent, env=lab.runtime_env(p),
@@ -490,19 +491,14 @@ def _running_server(cfg, lab, p, argv, run, stopped, cancelled):
             stop_process()
             if process.poll() is None:
                 raise RuntimeError('35B 程序尚未退出，停止提交 H3。')
-            if cfg.get('_director35_server') is not None:
-                try:
-                    after = _released_gpu(lab, before)
-                except Exception as error:
-                    _stats(active=False, stage='error')
-                    (run/'gpu_release_error.txt').write_text(str(error), encoding='utf-8')
-                    raise
-                lab.save(run/'gpu_after.json', after)
-            else:
-                try:
-                    lab.save(run/'gpu_after.json', lab.gpu())
-                except Exception:
-                    pass
+            try:
+                _wait_for_port_release(lab)
+            except Exception as error:
+                _stats(active=False, stage='error')
+                (run/'gpu_release_error.txt').write_text(str(error), encoding='utf-8')
+                raise
+            finally:
+                _record_gpu(lab, run/'gpu_after.json')
 
 
 def _rewrite(cfg,system,parts,job_id,stopped):
