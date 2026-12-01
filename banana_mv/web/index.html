@@ -153,8 +153,8 @@ body{max-width:980px}.workspaces{display:block}.workspaces>.workspace{order:0;ma
  </div>
  <p id="dan-fire-note" class="muted" role="status">每三秒觀測一次天機。不干涉煉丹。</p>
 </section><section id="director35-meter" class="dan-fire" aria-labelledby="director35-meter-title" hidden>
- <div class="dan-fire-head"><div><h3 id="director35-meter-title">🧠 蕉宗導演神識鑑測儀</h3><p id="director35-meter-config" class="muted">35B MoE</p></div><strong id="director35-meter-stage">候命</strong></div>
- <div class="dan-fire-grid">
+ <div class="dan-fire-head"><div><h3 id="director35-meter-title">🧠 蕉宗導演神識鑑測儀</h3><p id="director35-meter-config" class="muted">導演候命</p></div><strong id="director35-meter-stage">候命</strong></div>
+ <div class="dan-fire-grid" id="director35-grid">
   <div><span>閱覽丹方｜Prefill</span><strong id="director35-prefill">—</strong></div>
   <div><span>神識輸出｜Decode</span><strong id="director35-decode">—</strong></div>
   <div><span>已讀 Token</span><strong id="director35-input">—</strong></div>
@@ -162,7 +162,17 @@ body{max-width:980px}.workspaces{display:block}.workspaces>.workspace{order:0;ma
   <div><span>天機預判｜MTP 命中率</span><strong id="director35-accept">—</strong></div>
   <div><span>本次導演耗時</span><strong id="director35-elapsed">—</strong></div>
  </div>
- <progress id="director35-meter-bar" style="width:100%" aria-label="35B 讀取或生成預算進度"></progress>
+ <div class="dan-fire-grid" id="director9b-grid" hidden>
+  <div><span>揮毫進度｜TextGenerate</span><strong id="director9b-generated">—</strong></div>
+  <div><span>神識輸出｜節點進度/s</span><strong id="director9b-rate">—</strong></div>
+  <div><span>本段導演耗時</span><strong id="director9b-elapsed">—</strong></div>
+  <div><span>本次模型呼叫</span><strong id="director9b-attempt">—</strong></div>
+  <div><span>原始參考圖｜接續幀</span><strong id="director9b-refs">—</strong></div>
+  <div><span>聲部 Cue｜指南書</span><strong id="director9b-guide">—</strong></div>
+  <div><span>原始交稿｜最終丹方（字元）</span><strong id="director9b-output">—</strong></div>
+  <div><span>原定鏡數｜交付鏡數</span><strong id="director9b-shots">—</strong></div>
+ </div>
+ <progress id="director35-meter-bar" style="width:100%" aria-label="導演讀取或生成預算進度"></progress>
  <p id="director35-meter-note" class="muted" role="status"></p>
 </section><section class="alchemy-hero" aria-labelledby="alchemy-title">
   <div class="alchemy-copy">
@@ -686,10 +696,36 @@ function renderDirector35Meter(info){
  if(info?.local5070!==true)return;
  if(!info.stage){panel.hidden=mobile.hidden=true;return;}
  panel.hidden=false;
- const stages={loading:'載入導演',prefill:'閱覽丹方',thinking:'閉目參悟｜思考中',writing:'揮毫寫稿',unloading:'卸載導演',done:'上次交稿完成',error:'上次交稿失敗',cancelled:'上次已取消'};
+ const is9=info.engine==='9b';
+ $('director35-grid').hidden=is9;$('director9b-grid').hidden=!is9;
+ const stages={loading:'載入導演',queued:'等候節點生成',prefill:'閱覽丹方',thinking:'閉目參悟｜思考中',writing:'揮毫寫稿',checking:'Python 驗稿',unloading:'卸載導演',done:'上次交稿完成',fallback:'改用原稿',error:'上次交稿失敗',cancelled:'上次已取消'};
  const stage=stages[info.stage]||'候命';
  const fmt=(n,suffix='',digits=0)=>Number.isFinite(n)?n.toLocaleString('en-US',{minimumFractionDigits:digits,maximumFractionDigits:digits})+suffix:'—';
  const tps=n=>fmt(n,' t/s',1);
+ const bar=$('director35-meter-bar');
+ bar.hidden=false;
+ if(is9){
+  const source={dual_native:'35B定稿＋通告單',clip:'Python通告單',srt_camera:'SRT專用攝影',rewrite:'本地改寫'}[info.source]||'本地改寫';
+  const clip=Number.isInteger(info.clip_index)?'第 '+(info.clip_index+1)+(info.clip_total?' / '+info.clip_total:'')+' 段':'';
+  $('director35-meter-stage').textContent=stage;
+  $('director35-meter-config').textContent=['9B Ref2VA',info.thinking?'思考 ON':'思考 OFF',info.mtp?'MTP '+String(info.mtp).toUpperCase():'',source,clip].filter(Boolean).join('｜');
+  $('director9b-generated').textContent=fmt(info.generated)+(Number.isFinite(info.generation_max)?' / '+fmt(info.generation_max):'');
+  $('director9b-rate').textContent=fmt(info.generation_rate,' /s',1);
+  $('director9b-elapsed').textContent=fmt(info.clip_elapsed_s??info.elapsed_s,' 秒',1);
+  $('director9b-attempt').textContent=fmt(info.attempt,' 次');
+  $('director9b-refs').textContent=fmt(info.reference_images)+' / '+fmt(info.continuity_frames);
+  $('director9b-guide').textContent=fmt(info.srt_cues)+' / '+(info.guide_loaded===true?'已載入':info.guide_loaded===false?'專用規則':'—');
+  $('director9b-output').textContent=fmt(info.raw_chars)+' / '+fmt(info.final_chars);
+  $('director9b-shots').textContent=fmt(info.expected_shots)+' / '+fmt(info.written_shots);
+  if(info.active&&Number.isFinite(info.generated)&&info.generation_max>0){bar.max=info.generation_max;bar.value=Math.min(info.generated,bar.max);}
+  else if(info.active){bar.removeAttribute('value');}
+  else{bar.hidden=true;bar.removeAttribute('value');}
+  const notes=[Number.isFinite(info.image_count)?'實際模型圖片 '+fmt(info.image_count)+' 張':'',Number.isFinite(info.input_chars)?'輸入文字 '+fmt(info.input_chars)+' 字元':'',Number.isFinite(info.rejections)?'退稿 '+fmt(info.rejections)+' 次':'',Number.isFinite(info.lyric_spans_removed)?'歌詞清理 '+fmt(info.lyric_spans_removed)+' 處':'',Number.isFinite(info.warnings)?'角色警告 '+fmt(info.warnings)+' 項':'',info.budget?'生成上限 '+fmt(info.budget):''];
+  $('director35-meter-note').textContent=notes.filter(Boolean).join('｜')+'。進度與速度來自 ComfyUI 節點回報，不等同完稿比例；未回報的數據以 — 顯示。';
+  mobile.hidden=!info.active;
+  mobile.textContent='9B '+(clip?clip+'｜':'')+stage+(Number.isFinite(info.generation_rate)?'｜'+fmt(info.generation_rate,' /s',1):'');
+  return;
+ }
  const hasInput=Number.isFinite(info.prompt_total);
  const input=Number.isFinite(info.prompt_processed)?info.prompt_processed:info.prompt_evaluated;
  $('director35-meter-stage').textContent=stage;
@@ -700,7 +736,6 @@ function renderDirector35Meter(info){
  $('director35-generated').textContent=fmt(info.output_tokens)+(info.budget?' / '+fmt(info.budget):'');
  $('director35-accept').textContent=info.mtp?fmt(info.mtp_accept_pct,'%',1):'未開啟';
  $('director35-elapsed').textContent=fmt(info.elapsed_s,' 秒',1);
- const bar=$('director35-meter-bar');
  if(info.stage==='prefill'&&hasInput&&info.prompt_total>0&&Number.isFinite(input)){bar.max=info.prompt_total;bar.value=Math.min(input,bar.max);}
  else if(['thinking','writing','unloading','done','error','cancelled'].includes(info.stage)&&info.budget&&Number.isFinite(info.output_tokens)){bar.max=info.budget;bar.value=Math.min(info.output_tokens,bar.max);}
  else{bar.removeAttribute('value');}
@@ -712,7 +747,7 @@ function renderDirector35Meter(info){
 async function refreshDirector35Meter(){
  if(!director35MeterSupported||director35MeterPending)return;
  director35MeterPending=true;
- try{renderDirector35Meter(await api('/api/mv/director35-progress',{cache:'no-store'}));}
+ try{renderDirector35Meter(await api('/api/mv/director-progress',{cache:'no-store'}));}
  catch(_){$('mobile-director35-progress').hidden=true;if(!$('director35-meter').hidden)$('director35-meter-stage').textContent='暫時斷訊';}
  finally{director35MeterPending=false;}
 }

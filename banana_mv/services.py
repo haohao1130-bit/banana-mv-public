@@ -298,6 +298,19 @@ def rewrite_local(cfg, system, parts, job_id):
 
 
 def _rewrite_once(cfg, system, parts, job_id, stopped):
+    from banana_mv import director_meter
+    call = director_meter.begin(cfg, system, parts, job_id)
+    try:
+        result = _execute_rewrite(cfg, system, parts, job_id, stopped, call)
+    except Exception:
+        director_meter.finish_call(call, 'cancelled' if stopped.is_set() else 'error')
+        raise
+    director_meter.finish_call(call, 'done', result)
+    return result
+
+
+def _execute_rewrite(cfg, system, parts, job_id, stopped, meter_call):
+    from banana_mv import director_meter
     graph, names = build_rewrite_graph(cfg, system, parts, job_id)
     entry = None
     prompt_id = None
@@ -306,6 +319,7 @@ def _rewrite_once(cfg, system, parts, job_id, stopped):
         if stopped.is_set():
             raise InterruptedError('已停止 9B 改寫。')
         prompt_id = queue_prompt(cfg, graph)
+        director_meter.mark(meter_call, stage='queued', prompt_id=prompt_id)
         with _REWRITE_PROMPT_LOCK:
             _REWRITE_PROMPT_ID = prompt_id
         if stopped.is_set():
@@ -334,6 +348,7 @@ def _rewrite_once(cfg, system, parts, job_id, stopped):
         for name in names:
             (Path(cfg['comfy_input_dir'])/name).unlink(missing_ok=True)
         if entry is not None and cfg.get('free_after_rewrite', True):
+            director_meter.mark(meter_call, stage='unloading')
             comfy(cfg, '/free', {'unload_models': True, 'free_memory': True})
 
 

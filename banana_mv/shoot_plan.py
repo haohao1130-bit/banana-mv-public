@@ -653,6 +653,8 @@ def write_shoot_prompt(cfg,req,segment,originals,tail,rewrite,progress=None):
     source_singers=role_pictures(fixed_setup)
     event = _local_event(row['event'])
     vocals = vocal_timeline(excerpt(req, segment))
+    from banana_mv.director_meter import with_context
+    cfg = with_context(cfg, srt_cues=len(vocals))
     context = {'ending': clip_ending(req, segment)}
     if vocals:
         context['authored_vocal_timeline'] = vocals
@@ -705,7 +707,7 @@ def write_shoot_prompt(cfg,req,segment,originals,tail,rewrite,progress=None):
             CLIP_INTENSITY[req.get('intensity', 'high')],
         ))
         native = write_director_shoot_prompt(
-            cfg, req, segment, event, fixed_setup, pictures, wardrobe, refs,
+            with_context(cfg, source='srt_camera', guide_loaded=False), req, segment, event, fixed_setup, pictures, wardrobe, refs,
             _pictures(refs), rewrite, progress, direction_policy=direction_policy,
             body_form=body_form, shoot_event=shoot_event, ending=context['ending'],
             tail=bool(tail))
@@ -735,6 +737,7 @@ def write_shoot_prompt(cfg,req,segment,originals,tail,rewrite,progress=None):
     else:
         guide=Path(cfg['guides']['ref']).read_text(encoding='utf-8')
         system=NATIVE_ENHANCER_SYSTEM+guide
+        cfg = with_context(cfg, guide_loaded=True)
     continuation_note = (
         'CHAIN5 CONTINUATION: H3 receives a five-frame overlap preceding this clip. '
         'Continue its established action and physical consequences; advance the current '
@@ -1087,6 +1090,11 @@ def _write_lean_prompt(cfg, req, segment, originals, tail, rewrite, progress,
             image = _pictures([path])[1]          # ('image', 縮好的圖)；標籤用正確編號
             pictures_parts.extend([('text', f'<Picture {number}>:'), image])
     segment['withheld_pictures'] = sorted(hidden)
+    from banana_mv.director_meter import with_context
+    offset = int(bool(tail))
+    cfg = with_context(cfg, guide_loaded=not generic35,
+                       reference_images=sum(number not in hidden for number in range(1 + offset, len(refs) + 1)),
+                       continuity_frames=segment['motion_frames_to_9b'] + int(bool(tail) and 1 not in hidden))
     base = pictures_parts + motion + [('text', text)] if generic35 else [('text', text)] + pictures_parts + motion
     attempts = base
     segment['director_mode'] = row['mode']

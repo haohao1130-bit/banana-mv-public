@@ -37,6 +37,20 @@ class LiveProgress:
                 info.update(done=done, elapsed=round(self._task["last_time"] - self._task["first_time"], 3))
             return info
 
+    def rewrite_snapshot(self, prompt_id):
+        """Progress only for this exact 9B call, never H3 or another job."""
+        with self._lock:
+            task = self._task
+            if (self._connection != 'connected' or task.get('prompt_id') != prompt_id
+                    or task.get('state') != 'running' or task.get('node') != 'TextGenerate'
+                    or 'max' not in task):
+                return None
+            info = {key: task[key] for key in ('value', 'max')}
+            done = task['value'] - task.get('first_value', task['value'])
+            if done > 0:
+                info.update(done=done, elapsed=task['last_time'] - task['first_time'])
+            return info
+
     def sampling_state(self):
         """Read-only current sampler identity and last confirmed progress time."""
         with self._lock:
