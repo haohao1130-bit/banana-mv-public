@@ -424,6 +424,66 @@ class WholeSongTests(TestCase):
         self.assertTrue((self.work/'director_plan.json').is_file())
         self.queue.assert_not_called()
 
+    def test_35b_retries_rough_outline_contract_before_writing_dual_director_slots(self):
+        brief = '五位表演者互相搶唱、搶舞台、搶鏡頭，最後完成聯合演出。'
+        req = {'whole_song_director': True, 'dual_director': True,
+               'director_engine': '35b', 'prompt': brief}
+        indices = list(range(1, 15))
+        beats = [{'index': i, 'event': f'Performance beat {i}.'} for i in indices]
+        clips = [{'index': i, 'handoff': f'Position {i}', 'shots': [
+            {'at': 0, 'mode': 'dance', 'visual': f'Handheld shot {i}.'}]} for i in indices]
+        failures = (
+            ('missing_beats', {'setup': '共同設定及逐段劇情。'}, '頂層 beats 陣列'),
+            ('extra_beats', {'beats': beats + [{'index': i, 'event': 'Extra beat.'}
+                                             for i in range(15, 25)]}, '實收 24 槽'),
+        )
+        for label, malformed, validation_error in failures:
+            with self.subTest(label=label):
+                work = self.work / label
+                work.mkdir()
+                slots = segments(204.84, 15)
+                for seg in slots:
+                    seg.update(song_seconds=204.84, segment_count=14)
+                runtime = object()
+                cfg = dict(self.cfg, _director35_server=runtime)
+                replies = [malformed, {'beats': beats}] + [
+                    {'clips': clips[start:start + 3]} for start in range(0, 14, 3)]
+                rewrite = mock.Mock(side_effect=[json.dumps(reply) for reply in replies])
+                plan = whole_song.ensure_whole_song_plan(cfg, req, slots, self.images, work, rewrite)
+
+                first, retry, *batches = rewrite.call_args_list
+                self.assertEqual(first.args[1], retry.args[1])
+                self.assertIn('本次只交 14 槽', first.args[1])
+                first_task = json.loads(first.args[2][0][1])
+                retry_task = json.loads(retry.args[2][0][1])
+                self.assertEqual(first_task['brief'], brief)
+                self.assertEqual(first_task['required_clip_indices'], indices)
+                self.assertIn(validation_error, retry_task.pop('previous_validation_error'))
+                self.assertEqual(retry_task, first_task)
+                self.assertEqual(first.args[2][1:], retry.args[2][1:])
+                self.assertTrue(all(call.args[0]['_director35_server'] is runtime
+                                    for call in rewrite.call_args_list))
+                self.assertEqual([json.loads(call.args[2][-1][1])['required_clip_indices']
+                                  for call in batches], [[1, 2, 3], [4, 5, 6], [7, 8, 9],
+                                                         [10, 11, 12], [13, 14]])
+                self.assertEqual(len(plan['segments']), 14)
+                self.assertEqual(len(list(work.glob('whole_song_outline*_raw.txt'))), 2)
+                self.assertTrue((work / 'seg_14.json').is_file())
+
+    def test_35b_repeated_invalid_outline_stops_before_any_shot(self):
+        req = {'whole_song_director': True, 'dual_director': True, 'director_engine': '35b'}
+        slots = segments(30, 15)
+        for seg in slots:
+            seg.update(song_seconds=30, segment_count=2)
+        rewrite = mock.Mock(side_effect=[{'setup': 'Opening.'}, {'beats': []}])
+
+        with self.assertRaisesRegex(whole_song.SceneStateError, '需要 2 個段落槽，實收 0 槽'):
+            whole_song.ensure_whole_song_plan(self.cfg, req, slots, self.images, self.work, rewrite)
+
+        self.assertEqual(rewrite.call_count, 2)
+        self.assertFalse((self.work / 'outline.json').exists())
+        self.assertFalse((self.work / 'whole_song_checkpoint.json').exists())
+
     def test_35b_checkpoints_streamed_slots_before_completion_and_resumes(self):
         req = {'whole_song_director': True, 'director_engine': '35b'}
         slots = segments(204.84, 15)

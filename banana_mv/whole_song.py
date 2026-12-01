@@ -65,7 +65,10 @@ OUTLINE_SYSTEM = """你是 BANANAMV 的編劇。你只寫「共同設定」與�
 
 輸入：Python 已提供歌曲總長、固定的 clip_windows（段落已切好）、參考圖編號、author_setup、音樂段落與能量、SRT（若有）、window_vocal_schedule（若有）與 active_action_loras（若有）。不要更動段落時間，也不要回頭提問。
 
-回傳一個 JSON 物件：
+只回傳一個 JSON 物件。頂層的 beats 必須是陣列，逐項對應 required_clip_indices。
+setup 只放共同設定；逐段劇情寫進 beats 各項的 event。
+每個 Python 時間窗只交一項，同窗的人聲、歌詞行、動作都放在該項，不另開槽。
+格式：
 {"setup":"共同設定中缺少的穩定事實或角色綁定",
  "beats":[{"index":<段號>,
    "scene":"地點、天氣、光線、空間層次與看得到的物件（新地點或光影轉換時寫明）",
@@ -593,6 +596,21 @@ def _outline_task(task):
     return {**task, 'brief': brief, 'music': music, 'clip_windows': windows}
 
 
+def _outline_beats(outline, required_indices):
+    beats = outline.get('beats')
+    required = len(required_indices)
+    if not isinstance(beats, list):
+        raise SceneStateError(f'全曲大綱需要頂層 beats 陣列，內含 {required} 個段落槽。')
+    if len(beats) != required:
+        raise SceneStateError(f'全曲大綱需要 {required} 個段落槽，實收 {len(beats)} 槽。')
+    for number, beat in zip(required_indices, beats):
+        if not isinstance(beat, dict) or type(beat.get('index')) is not int or beat['index'] != number:
+            raise SceneStateError(f'全曲大綱第 {number} 槽的 index 不符；請依 required_clip_indices 順序交稿。')
+        if not isinstance(beat.get('event'), str) or not beat['event'].strip():
+            raise SceneStateError(f'全曲大綱第 {number} 槽缺少 event 文字。')
+    return beats
+
+
 def _beat_keys(beat, req, count):
     """Optional outline index keys. A malformed key is dropped, never fatal."""
     keys = {}
@@ -921,6 +939,8 @@ def _stream_shots(cfg, req, segments, originals, work, rewrite, task, fingerprin
     if not state['beats']:
         from banana_mv.director_examples import reference_index
         outline_payload = {**_outline_task(task), 'cast_bindings': bindings}
+        required_indices = [window['index'] for window in outline_payload['clip_windows']]
+        outline_payload['required_clip_indices'] = required_indices
         if task.get('srt'):
             outline_payload['window_vocal_schedule'] = [
                 {'index': w['index'],
@@ -934,15 +954,17 @@ def _stream_shots(cfg, req, segments, originals, work, rewrite, task, fingerprin
             ]
         if lora_hints := _active_lora_hints(req):
             outline_payload['active_action_loras'] = lora_hints
-        outline = direct(OUTLINE_SYSTEM + '\nSupported activities: ' + ', '.join(MODES)
-                         + '\nREFERENCE INDEX (activity: keys):\n' + reference_index(),
-                         outline_payload, 'outline')
-        beats = outline.get('beats')
-        if not isinstance(beats, list) or len(beats) != len(segments):
-            raise SceneStateError(f'全曲大綱須完整填寫 {len(segments)} 個段落槽。')
-        for number, beat in enumerate(beats, 1):
-            if not isinstance(beat, dict) or type(beat.get('index')) is not int or beat['index'] != number:
-                raise SceneStateError(f'全曲大綱第 {number} 槽編號不符。')
+        outline_system = (OUTLINE_SYSTEM + '\nSupported activities: ' + ', '.join(MODES)
+                          + '\nREFERENCE INDEX (activity: keys):\n' + reference_index()
+                          + f'\n本次只交 {len(required_indices)} 槽，順序固定為 {required_indices}。'
+                          + '\n若有 previous_validation_error，按該錯誤重交完整 JSON。')
+        try:
+            outline = direct(outline_system, outline_payload, 'outline')
+            beats = _outline_beats(outline, required_indices)
+        except SceneStateError as error:
+            retry_payload = {**outline_payload, 'previous_validation_error': str(error)}
+            outline = direct(outline_system, retry_payload, 'outline_retry')
+            beats = _outline_beats(outline, required_indices)
         setup = _visual(outline.get('setup', ''), 'setup', req, count, False)
         authored_roles = role_pictures(effective_setup)
         for role, picture in role_pictures(setup).items():
