@@ -57,6 +57,8 @@ def cancel_prompt(cfg, prompt_id):
 
 
 def queue_prompt(cfg, graph):
+    from banana_mv import director35
+    director35.unload_warm()
     result = comfy(cfg, '/prompt', {'prompt': graph, 'client_id': CLIENT_ID})
     if result.get('error') or not result.get('prompt_id'):
         raise RuntimeError('ComfyUI 拒絕工作流：' + json.dumps(result, ensure_ascii=False)[:4000])

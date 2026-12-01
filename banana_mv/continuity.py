@@ -109,6 +109,35 @@ def wardrobe_note(text, clip_start, clip_seconds):
 
 _CAST_LINE = re.compile(r'(?:^|[｜\n])\s*(?:[-*•・]\s*)?【?入鏡】?\s*[：:]?\s*(?<=[：:】])\s*([^｜\n]+)')
 _REF_NAME = re.compile(r'<Picture (\d+)>\s*[=＝]\s*([^\s=＝，,。；;（(]+)')
+_ROLE_TOKEN = re.compile(r'^S[1-9]\d*$', re.I)
+
+
+def _line_ref_names(line):
+    """Extract [(picture_number, actor_or_scene_name)] across all binding orientations.
+
+    Supports '<Picture 1> = 男主角 = S1', '<Picture 1>＝S1＝蕉大師：光頭',
+    'S1 = <Picture 1> = 蕉大師', and 'S1：<Picture 1> 蕉大師' without mistaking
+    role codes like 'S1' for the character's name.
+    """
+    if '<Picture ' not in (line or ''):
+        return []
+    refs = [int(n) for n in re.findall(r'<Picture (\d+)>', line)]
+    parts = re.split(r'[＝=]', line)
+    if len(parts) < 2:
+        parts = re.split(r'[：:]', line, maxsplit=1)
+    if len(refs) == 1 and len(parts) >= 2:
+        for part in parts:
+            cleaned = re.sub(r'<Picture \d+>', ' ', part).strip(' \t。．.，,；;')
+            if not cleaned or re.match(r'^S[1-9]\d*(?![\w+])', cleaned, re.I):
+                continue
+            head = re.split(r'[（(，,。、；;：:]', cleaned)[0].strip()
+            if head and not _ROLE_TOKEN.match(head) and len(head) <= 24 and not re.search(r'\s{2,}', head):
+                return [(refs[0], head)]
+    results = []
+    for number, name in _REF_NAME.findall(line):
+        if not _ROLE_TOKEN.match(name):
+            results.append((int(number), name))
+    return results
 
 
 def onscreen_cast(event):
@@ -121,10 +150,11 @@ def onscreen_cast(event):
 
 
 def reference_names(fixed):
-    """<Picture 2> = 男主角 = S1 → {2: '男主角'}（已經是連接後的編號）。"""
+    """<Picture 2> = 男主角 = S1 or <Picture 2>＝S1＝男主角 → {2: '男主角'}（已是連接後的編號）。"""
     names = {}
-    for number, name in _REF_NAME.findall(fixed or ''):
-        names.setdefault(int(number), name)
+    for line in (fixed or '').splitlines():
+        for number, name in _line_ref_names(line):
+            names.setdefault(number, name)
     return names
 
 
@@ -132,7 +162,7 @@ def reference_names(fixed):
 # （實測 b43d9e4edec4：舞台、擂台圖被扣下，9B 只好自己腦補新場景）。
 _SCENE_HEADING = re.compile(r'^\s*(?:[■#【\[]|─|━)?\s*[^\n]{0,6}(?:場景|場地|背景|環境|地點)')
 _SCENE_WORDS = re.compile(r'舞台|擂台|場景|場地|背景|環境|房間|客廳|臥室|教室|廚房|食堂|餐廳|街|公寓|海邊|沙灘|'
-                          r'公園|森林|城市|室內|室外|stage|ring|room|scene|background|location|street', re.I)
+                          r'公園|森林|城市|室內|室外|神龕|宮廟|土地公|stage|ring|room|scene|background|location|street|shrine|temple', re.I)
 
 
 def scene_pictures(fixed):
@@ -141,9 +171,9 @@ def scene_pictures(fixed):
     for line in (fixed or '').splitlines():
         if re.match(r'\s*(?:[■#【]|─{3,}|━{3,})', line):
             in_scene = bool(_SCENE_HEADING.match(line)) and '隔離' not in line
-        for number, name in _REF_NAME.findall(line):
+        for number, name in _line_ref_names(line):
             if in_scene or _SCENE_WORDS.search(name):
-                scenes.add(int(number))
+                scenes.add(number)
     return scenes
 
 
@@ -189,12 +219,47 @@ def cast_errors(prompt, event, fixed, tail):
     if tail and actor_on_frame:
         errors.append('[ERROR][Cast] <Picture 1> is the previous clip\'s frame, not a character reference. '
                       'Bind each actor to their own reference picture listed in the fixed settings.')
+    actors = cast_references(fixed)
     cast = onscreen_cast(event)
     if cast:
-        for number, name in sorted(cast_references(fixed).items()):
+        for number, name in sorted(actors.items()):
             if not _present(name, cast, event) and re.search(rf'<Picture {number}>(?!\d)', definitions):
                 errors.append(f'[ERROR][Cast] {name} (<Picture {number}>) is not on screen in this clip. '
                               'Remove that subject entirely and keep it out of every shot.')
+    # Cross-character swap & duplicate actor picture guard:
+    # Ensure 9B never binds character A's name to character B's <Picture N> or
+    # assigns the same single-actor <Picture N> to two separate <Subject> entries.
+    if len(actors) >= 2:
+        pics_by_name = {}
+        for num, name in actors.items():
+            pics_by_name.setdefault(name, []).append(num)
+        seen_subject_for_pic = {}
+        for line in definitions.splitlines():
+            subj = re.match(r'\s*<Subject (\d+)>', line)
+            if not subj:
+                continue
+            line_pics = [int(n) for n in re.findall(r'<Picture (\d+)>', line)]
+            for pic_num in line_pics:
+                if pic_num not in actors:
+                    continue
+                owner = actors[pic_num]
+                prev_subj = seen_subject_for_pic.setdefault(pic_num, subj[1])
+                if prev_subj != subj[1]:
+                    errors.append(
+                        f'[ERROR][Cast] <Picture {pic_num}> ({owner}) is bound to both '
+                        f'<Subject {prev_subj}> and <Subject {subj[1]}>. Each actor reference '
+                        'may belong to only one <Subject>.'
+                    )
+                if owner in line:
+                    continue
+                for other_name, other_pics in pics_by_name.items():
+                    if other_name != owner and len(other_name) >= 2 and other_name in line and pic_num not in other_pics:
+                        target_refs = ', '.join(f'<Picture {p}>' for p in other_pics)
+                        errors.append(
+                            f'[ERROR][Cast] {other_name} belongs to {target_refs}, not '
+                            f'<Picture {pic_num}> ({owner}). Fix subject_definitions so each '
+                            'character uses their exact assigned <Picture N>.'
+                        )
     return errors
 
 

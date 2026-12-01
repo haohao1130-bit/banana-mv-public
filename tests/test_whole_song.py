@@ -606,3 +606,77 @@ class WholeSongTests(TestCase):
         self.assertNotIn('最後畫面', self.job['plan_preview_setup'])
         self.assertIn('維持原曲。', self.job['plan_preview_setup'])
         self.model.assert_not_called()
+
+    def test_rough_brief_rescues_inline_bindings_and_wires_loras_and_vocal_schedule(self):
+        from banana_mv import director35
+        req = self.job['request']
+        req.update(
+            whole_song_director=True, director_engine='35b',
+            director_schema=whole_song.VERSION, director='auto',
+            shared_setup='',
+            prompt=('@圖片1＝S1＝蕉大師：光頭、黑金搖滾服。\n'
+                    '@圖片2＝S2＝蕉彌：金色長捲髮。\n'
+                    '兩人爭奪舞台主角，最後聯合演出。'),
+            action_loras={
+                'dance': {'enabled': True, 'strength': 0.7},
+                'beat_sync': {'enabled': True, 'strength': 1.0},
+                'choreography': {'enabled': True, 'strength': 0.4},
+            },
+            srt_cues=[{'start': 6.2, 'end': 8.8, 'text': '[S1] 開場第一句'}],
+            lyrics_reference_version=2,
+        )
+        self.cfg['director35'] = director35.options(req)
+        self.job.update(duration=10.0, segments=segments(10.0, 10))
+        for seg in self.job['segments']:
+            seg.update(song_seconds=10.0, segment_count=1)
+        self.model.side_effect = [
+            {'setup': 'S1 = <Picture 2> 竄改測試',
+             'beats': [{'index': 1, 'activity': 'dance', 'style': 'krump shuffle',
+                        'scene': '暗場頂光', 'cast': 'S1, S2',
+                        'event': '0-6.2s 蓄力，6.2s S1（蕉彌）爆發開唱，S2 滑步切入。'}],
+             'notebook': '前景遮擋切鏡。'},
+            {'clips': [{'index': 1, 'handoff': 'S1 center, S2 right.',
+                        'shots': [{'at': 0, 'mode': 'dance', 'picture_bindings': 'S1',
+                                   'visual': '100mm macro on S1 beads, quiet mouth.'},
+                                  {'at': 6.2, 'mode': 'dance', 'picture_bindings': 'S1, S2',
+                                   'visual': '24mm low wide as S1 drops vocal and S2 shuffles in.'}]}]},
+        ]
+        with mock.patch.object(server, 'load_analysis', return_value={'pulse': None}), \
+                mock.patch.object(server, 'segment_evidence', return_value={'relative_energy': 'high'}):
+            # Model's conflicting setup binding attempt is rejected by Python's rescued bindings!
+            self.lock.acquire()
+            server.worker(self.job, self.cfg, self.images, self.root/'song.wav', self.root/'song.wav')
+            self.assertEqual(self.job['status'], 'error')
+            self.assertIn('圖片綁定', self.job['error'])
+        # Reset status and return valid outline setup (which Python drops in favor of rescued author bindings).
+        self.job.update(status='running', error=None)
+        (self.work / 'whole_song_checkpoint.json').unlink(missing_ok=True)
+        self.model.reset_mock()
+        self.model.side_effect = [
+            {'setup': '',
+             'beats': [{'index': 1, 'activity': 'dance', 'style': 'krump shuffle',
+                        'scene': '暗場頂光', 'cast': 'S1, S2',
+                        'event': '0-6.2s 蓄力，6.2s 蕉彌（S1）旁觀而 S1 爆發開唱。'}],
+             'notebook': '前景遮擋切鏡。'},
+            {'clips': [{'index': 1, 'handoff': 'S1 center, S2 right.',
+                        'shots': [{'at': 0, 'mode': 'dance', 'picture_bindings': 'S1',
+                                   'visual': '100mm macro on S1 beads, quiet mouth.'},
+                                  {'at': 6.2, 'mode': 'dance', 'picture_bindings': 'S1, S2',
+                                   'visual': '24mm low wide as S1 drops vocal and S2 shuffles in.'}]}]},
+        ]
+        with mock.patch.object(server, 'load_analysis', return_value={'pulse': None}), \
+                mock.patch.object(server, 'segment_evidence', return_value={'relative_energy': 'high'}):
+            self.plan()
+        outline_call, slot_call = self.model.call_args_list
+        outline_payload = json.loads(outline_call.args[2][0][1])
+        self.assertIn('active_action_loras', outline_payload)
+        self.assertTrue(any('Dance adapter is mounted' in h for h in outline_payload['active_action_loras']))
+        self.assertIn('0.00-6.20s: [INSTRUMENTAL / NO LIP-SYNC]', outline_payload['window_vocal_schedule'][0]['schedule'])
+        slot_payload = json.loads(slot_call.args[2][-1][1])
+        self.assertIn('creative_library', slot_payload)
+        self.assertIn('Dance adapter is mounted', slot_payload['creative_library'])
+        self.assertIn('0.00-6.20s: [INSTRUMENTAL / NO LIP-SYNC]; 6.20-8.80s: [S1]',
+                      slot_payload['clip_windows'][0]['vocal_schedule'])
+        compiled = server.local_prompt(self.cfg, req, self.job['segments'][0], self.images, False)
+        self.assertIn('<Subject 1> — S1 (蕉大師): <Picture 1>.', compiled)
+        self.assertIn('<Subject 2> — S2 (蕉彌): <Picture 2>.', compiled)

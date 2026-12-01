@@ -7,12 +7,14 @@ SRT 以外不准 rap 等，都是為特定一支 MV 臨時寫死的規則，換�
 import re
 
 
-_ROLE_BIND = re.compile(r'(?im)^\s*(S[1-8])\s*[=:：＝]\s*(<Picture \d+>)')
-# Existing one-click MV briefs normally declare <Picture 1>＝角色，S1 instead.
+_ROLE_BIND = re.compile(
+    r'(?im)^\s*(S[1-9]\d*)\s*[=:：＝]\s*(?:[^\n=＝:：]*?\s*[=:：＝]\s*)?(<Picture \d+>)'
+)
+# Existing one-click MV briefs normally declare <Picture 1>＝角色，S1 or <Picture 1>＝S1＝角色.
 # Treat either orientation as an explicit identity bind; never infer from image order.
 _IMAGE_ROLE_BIND = re.compile(
     r'(?im)^\s*(?:(<Picture\s+\d+>)|@(?:圖片|图片|image)\s*(\d+))'
-    r'\s*[=:：＝]\s*[^\n]*?\b(S[1-8])\b'
+    r'\s*[=:：＝]\s*[^\n]*?\b(S[1-9]\d*)\b'
 )
 # Long-form director briefs define image, character, and SRT role on separate
 # lines: Subject 1｜name / Use @圖片1 / [S1] = Subject 1.
@@ -20,7 +22,7 @@ _SUBJECT_HEADING = re.compile(
     r'(?im)^\s*(?:<Subject\s+(\d+)>|Subject\s+(\d+))\s*[｜|:：]\s*\S'
 )
 _ROLE_SUBJECT = re.compile(
-    r'(?im)^\s*\[\s*(S[1-8])\s*\]\s*[=:：＝]\s*(?:<Subject\s+(\d+)>|Subject\s+(\d+))(?!\w)'
+    r'(?im)^\s*\[\s*(S[1-9]\d*)\s*\]\s*[=:：＝]\s*(?:<Subject\s+(\d+)>|Subject\s+(\d+))(?!\w)'
 )
 _PICTURE_USE = re.compile(
     r'(?i)^\s*(?:Use|使用)\s+(?:<Picture\s+(\d+)>|@(?:圖片|图片|image)\s*(\d+))(?=\s|$)'

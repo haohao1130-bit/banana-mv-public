@@ -242,6 +242,9 @@ def request_rewrite_stop():
     with _REWRITE_PROMPT_LOCK:
         if _REWRITE_STOP is not None:
             _REWRITE_STOP.set()
+    from banana_mv import director35
+    director35.stop_warm()
+    director35.unload_warm()
 
 
 class _EmptyRewrite(ValueError):

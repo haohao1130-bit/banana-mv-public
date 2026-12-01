@@ -247,3 +247,112 @@ class IssueLogTests(unittest.TestCase):
             self.assertNotIn('segment', record)
             line = _json.loads((root / 'runs' / 'issues.jsonl').read_text(encoding='utf-8'))
             self.assertEqual((line['job'], line['file']), ('abc123', path.name))
+
+
+class WarmSessionTests(unittest.TestCase):
+    def tearDown(self):
+        director35.unload_warm()
+
+    def test_warm_session_reuses_process_and_unloads_before_comfy_prompt(self):
+        import threading
+        from banana_mv import comfy as comfy_client, services
+
+        req = {'director_engine': '35b', 'whole_song_director': True, 'rewriter_thinking': True}
+        cfg = {'director35': director35.options(req), 'rewriter': {'thinking': True},
+               'comfy_url': 'http://127.0.0.1:8000'}
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            proc = mock.Mock()
+            proc.poll.return_value = None
+            lab = SimpleNamespace(
+                ROOT=root, MM='projector.gguf', STOP=threading.Event(), PROC=None,
+                executable=mock.Mock(return_value=root/'llama-server.exe'),
+                args_for=mock.Mock(side_effect=lambda opts, exe: ['llama-server.exe', f"--moe={opts['moe']}", '--no-mmproj']),
+                check_gguf=mock.Mock(), runtime_env=mock.Mock(return_value={}),
+                gpu=mock.Mock(return_value={'free_mib': 10000}),
+                port_in_use=mock.Mock(return_value=False),
+                local_json=mock.Mock(return_value={'status': 'ok'}),
+                save=lambda path, data: path.write_text(json.dumps(data, default=str), encoding='utf-8'),
+            )
+
+            def terminate():
+                proc.poll.return_value = 0
+                lab.PROC = None
+
+            lab.stop_process = mock.Mock(side_effect=terminate)
+            with mock.patch.object(director35, 'ROOT', root), \
+                    mock.patch.object(director35, 'load', return_value=lab), \
+                    mock.patch.object(director35.sys, 'platform', 'win32'), \
+                    mock.patch.object(services, 'PORT', 8193), \
+                    mock.patch.object(services, 'comfy', return_value={'queue_running': [], 'queue_pending': []}), \
+                    mock.patch.object(director35.subprocess, 'Popen', return_value=proc) as launch, \
+                    mock.patch.object(director35, 'stream_call', return_value=('draft', {})):
+                # First review session stays warm after exit.
+                with director35.warm_session(cfg, unload_on_success=False) as scoped:
+                    self.assertEqual(services.rewrite_local(scoped, 'Sys', [('text', 'A')], 'job1'), 'draft')
+                self.assertTrue(director35.warm_active())
+                launch.assert_called_once()
+                lab.stop_process.assert_not_called()
+
+                # Second session reuses the warm server with 0 reloads.
+                with director35.warm_session(cfg, unload_on_success=False) as scoped2:
+                    self.assertEqual(services.rewrite_local(scoped2, 'Sys', [('text', 'B')], 'job2'), 'draft')
+                launch.assert_called_once()
+                lab.stop_process.assert_not_called()
+
+                # Submitting any ComfyUI prompt automatically unloads the warm 35B server first.
+                with mock.patch.object(comfy_client, 'comfy', return_value={'prompt_id': 'p-1'}):
+                    self.assertEqual(comfy_client.queue_prompt(cfg, {'node': {}}), 'p-1')
+                self.assertFalse(director35.warm_active())
+                lab.stop_process.assert_called_once()
+
+    def test_warm_session_restarts_cleanly_when_moe_changes(self):
+        import threading
+        from banana_mv import services
+
+        cfg30 = {'director35': director35.options({'director_engine': '35b', 'rewriter_thinking': True, 'director35_cpu_moe': 30}),
+                 'rewriter': {'thinking': True}, 'comfy_url': 'http://127.0.0.1:8000'}
+        cfg32 = {'director35': director35.options({'director_engine': '35b', 'rewriter_thinking': True, 'director35_cpu_moe': 32}),
+                 'rewriter': {'thinking': True}, 'comfy_url': 'http://127.0.0.1:8000'}
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            procs = [mock.Mock(), mock.Mock()]
+            for p in procs:
+                p.poll.return_value = None
+            idx = {'i': 0}
+
+            def spawn(*args, **kwargs):
+                p = procs[idx['i']]
+                idx['i'] += 1
+                return p
+
+            lab = SimpleNamespace(
+                ROOT=root, MM='projector.gguf', STOP=threading.Event(), PROC=None,
+                executable=mock.Mock(return_value=root/'llama-server.exe'),
+                args_for=mock.Mock(side_effect=lambda opts, exe: ['llama-server.exe', f"--moe={opts['moe']}", '--no-mmproj']),
+                check_gguf=mock.Mock(), runtime_env=mock.Mock(return_value={}),
+                gpu=mock.Mock(return_value={'free_mib': 10000}),
+                port_in_use=mock.Mock(return_value=False),
+                local_json=mock.Mock(return_value={'status': 'ok'}),
+                save=lambda path, data: path.write_text(json.dumps(data, default=str), encoding='utf-8'),
+            )
+
+            def terminate():
+                if lab.PROC is not None:
+                    lab.PROC.poll.return_value = 0
+                    lab.PROC = None
+
+            lab.stop_process = mock.Mock(side_effect=terminate)
+            with mock.patch.object(director35, 'ROOT', root), \
+                    mock.patch.object(director35, 'load', return_value=lab), \
+                    mock.patch.object(director35.sys, 'platform', 'win32'), \
+                    mock.patch.object(services, 'PORT', 8193), \
+                    mock.patch.object(services, 'comfy', return_value={'queue_running': [], 'queue_pending': []}), \
+                    mock.patch.object(director35.subprocess, 'Popen', side_effect=spawn) as launch, \
+                    mock.patch.object(director35, 'stream_call', return_value=('draft', {})):
+                with director35.warm_session(cfg30, unload_on_success=False) as s1:
+                    services.rewrite_local(s1, 'Sys', [('text', 'A')], 'j1')
+                with director35.warm_session(cfg32, unload_on_success=True) as s2:
+                    services.rewrite_local(s2, 'Sys', [('text', 'B')], 'j2')
+                self.assertEqual(launch.call_count, 2)
+                self.assertEqual(lab.stop_process.call_count, 2)

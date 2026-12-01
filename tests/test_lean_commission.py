@@ -256,5 +256,70 @@ class ThinkingSettingsTests(unittest.TestCase):
         self.assertEqual(services._after_thinking('only thinking </think>  '), '')
 
 
+class MultiCastLockAndRepairTests(unittest.TestCase):
+    def test_role_first_bindings_and_roles_beyond_s8(self):
+        from banana_mv.commission_guard import role_pictures
+        from banana_mv.continuity import cast_references, reference_names
+        from banana_mv.shoot_plan import fixed_settings_block
+
+        fixed = ('<Picture 2>＝S1＝蕉大師\n'
+                 '<Picture 3>＝S2＝小語\n'
+                 '<Picture 4>＝S9＝神秘客（支援八人以上）\n'
+                 '<Picture 5>＝演唱會舞台\n'
+                 '電吉他屬於S1，S9 wears a cloak.')
+        self.assertEqual(role_pictures(fixed), {
+            'S1': '<Picture 2>', 'S2': '<Picture 3>', 'S9': '<Picture 4>'})
+        self.assertEqual(reference_names(fixed), {
+            2: '蕉大師', 3: '小語', 4: '神秘客', 5: '演唱會舞台'})
+        self.assertEqual(cast_references(fixed), {
+            2: '蕉大師', 3: '小語', 4: '神秘客'})
+        shown = fixed_settings_block(fixed)
+        self.assertIn('<Picture 2>＝蕉大師', shown)
+        self.assertNotIn('＝S1', shown)
+        self.assertIn('電吉他屬於蕉大師', shown)
+        self.assertIn('神秘客 wears a cloak.', shown)
+
+    def test_cross_character_swap_and_duplicate_picture_are_flagged(self):
+        from banana_mv.continuity import cast_errors
+
+        fixed = '<Picture 2>＝S1＝蕉大師\n<Picture 3>＝S2＝小語\n<Picture 4>＝S3＝蕉彌'
+        swapped = ('subject_definitions:\n'
+                   '<Subject 1> is 小語, female vocalist <Picture 2>.\n'
+                   '<Subject 2> is 蕉大師, guitarist <Picture 3>.\n'
+                   'summary:\nx\n')
+        errs = cast_errors(swapped, '', fixed, tail=True)
+        self.assertTrue(any('小語 belongs to <Picture 3>' in e for e in errs))
+        self.assertTrue(any('蕉大師 belongs to <Picture 2>' in e for e in errs))
+
+        duped = ('subject_definitions:\n'
+                 '<Subject 1> is 蕉大師 <Picture 2>.\n'
+                 '<Subject 2> is backup guitarist <Picture 2>.\n'
+                 'summary:\nx\n')
+        errs_dup = cast_errors(duped, '', fixed, tail=True)
+        self.assertTrue(any('bound to both <Subject 1> and <Subject 2>' in e for e in errs_dup))
+
+    def test_out_of_range_environment_picture_triggers_surgical_repair(self):
+        import test_shoot_plan as fixtures
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            images, cfg, req = fixtures.ShootPlanTests().fixture(root)
+            req['lean_commission'] = True
+            images = images[:4]
+            plan = ensure_shoot_plan(cfg, req, timeline(), images, root, Mock(return_value=fixtures.allocation()))
+            seg = dict(timeline()[0], director_plan=plan['segments'][0],
+                       direction_ending_contract=plan['ending_contract'],
+                       fixed_reference_settings='<Picture 1>＝S1＝蕉大師\n<Picture 2>＝S2＝香客')
+            bad_pic5 = ('subject_definitions:\n<Subject 5> is the roadside shrine <Picture 5>.\n'
+                        'summary:\nx\ndetailed_description:\n' + fixtures.native_prompt(1) + END)
+            good = fixtures.native_prompt(1) + END
+            writer = Mock(side_effect=[bad_pic5, good])
+            out = write_shoot_prompt(cfg, req, seg, images, None, writer)
+            self.assertEqual(writer.call_count, 2)
+            repair_prompt = writer.call_args_list[1].args[2][-1][1]
+            self.assertIn('REPAIR THIS CLIP ONLY.', repair_prompt)
+            self.assertIn('<Picture 5> does not exist', repair_prompt)
+            self.assertNotIn('<Picture 5>', out)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -706,7 +706,9 @@ def worker(job, cfg, original, song, drive):
                 def cancelled():
                     return job['id'] in CANCEL
 
-                runtime = (director35.song_session(cfg, cancelled) if job['request'].get('whole_song_director')
+                will_pause_for_review = bool(job['request'].get('plan_review') and not approved_review)
+                runtime = (director35.warm_session(cfg, cancelled, unload_on_success=not will_pause_for_review)
+                           if job['request'].get('whole_song_director')
                            else nullcontext(cfg))
                 with runtime as song_cfg:
                     plan = whole_song.ensure_whole_song_plan(

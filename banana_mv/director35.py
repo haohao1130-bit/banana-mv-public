@@ -361,21 +361,17 @@ def rewrite(cfg,system,parts,job_id,stopped):
         _stats(active=False,stage=outcome,elapsed_s=round(time.monotonic()-started,1))
 
 class _RewriteServer:
-    def __init__(self, stack, stopped, cancelled=None):
+    def __init__(self, stack, stopped, cancelled=None, *, reusable=False):
         self.stack = stack
         self.stopped = stopped
         self.cancelled = cancelled
+        self.reusable = reusable
         self.lab = None
         self.run = None
         self.vision = None
         self.argv = None
 
-    def start(self, cfg, opts, run):
-        if self.run is not None:
-            if self.vision != opts['vision']:
-                raise RuntimeError('同一全曲導演工作不可切換視覺模式。')
-            self.lab.save(run/'settings.json', dict(opts, argv=self.argv, server_run=self.run.name))
-            return
+    def _build_argv(self, cfg, opts):
         lab = self.lab
         exe = lab.executable()
         argv = lab.args_for(dict(opts, vision=False), exe)
@@ -385,10 +381,102 @@ class _RewriteServer:
             argv = [arg for arg in argv if arg != '--no-mmproj'] + ['--mmproj', str(projector)]
         elif cfg.get('_director35_server') is not None:
             argv += ['--cache-reuse', '256']
-        self.run, self.vision, self.argv = run, opts['vision'], argv
-        lab.save(run/'settings.json', dict(opts, argv=argv, server_run=run.name))
-        self.stack.enter_context(_running_server(cfg, lab, exe, argv, run,
-                                                 self.stopped, self.cancelled))
+        return exe, argv
+
+    def is_warm(self):
+        return (self.run is not None and self.lab is not None
+                and self.lab.PROC is not None and self.lab.PROC.poll() is None)
+
+    def start(self, cfg, opts, run):
+        exe, target_argv = self._build_argv(cfg, opts)
+        if self.run is not None:
+            if not self.reusable:
+                if self.vision != opts['vision']:
+                    raise RuntimeError('同一全曲導演工作不可切換視覺模式。')
+                self.lab.save(run/'settings.json', dict(opts, argv=self.argv, server_run=self.run.name))
+                return
+            if self.is_warm() and self.vision == opts['vision'] and self.argv == target_argv:
+                try:
+                    if self.lab.local_json('/health', timeout=2).get('status') == 'ok':
+                        self.lab.STOP.clear()
+                        self.lab.save(run/'settings.json',
+                                      dict(opts, argv=self.argv, server_run=self.run.name, warm_reused=True))
+                        return
+                except Exception:
+                    pass
+            # Stale process or changed model/vision/expert configuration: cleanly restart.
+            self.stack.close()
+            self.run = self.vision = self.argv = None
+        self.lab.STOP.clear()
+        self.run, self.vision, self.argv = run, opts['vision'], target_argv
+        self.lab.save(run/'settings.json', dict(opts, argv=target_argv, server_run=run.name))
+        self.stack.enter_context(_running_server(cfg, self.lab, exe, target_argv, run, self))
+
+
+_WARM_LOCK = threading.RLock()
+_WARM_STACK = None
+_WARM_SERVER = None
+
+
+def warm_active():
+    with _WARM_LOCK:
+        return _WARM_SERVER is not None and _WARM_SERVER.is_warm()
+
+
+def stop_warm():
+    """Signal an active warm 35B call to abort, and tear down any idle warm server."""
+    with _WARM_LOCK:
+        server = _WARM_SERVER
+    if server is not None:
+        server.stopped.set()
+        if server.lab is not None:
+            server.lab.STOP.set()
+
+
+def unload_warm():
+    """Ensure any warm llama-server has exited and released port 8091 before ComfyUI GPU work."""
+    global _WARM_STACK, _WARM_SERVER
+    with _WARM_LOCK:
+        stack, server = _WARM_STACK, _WARM_SERVER
+        _WARM_STACK = None
+        _WARM_SERVER = None
+        if stack is None:
+            return False
+        try:
+            if server is not None and server.run is not None:
+                _stats(active=False, stage='unloading')
+            stack.close()
+            return True
+        finally:
+            _stats(active=False, stage='idle')
+
+
+@contextmanager
+def warm_session(cfg, cancelled=None, *, unload_on_success=False):
+    """Reuse a persistent 35B server across planning calls, unloading before ComfyUI."""
+    global _WARM_STACK, _WARM_SERVER
+    if cfg.get('director35') is None:
+        yield cfg
+        return
+    with _WARM_LOCK:
+        if _WARM_STACK is None or _WARM_SERVER is None:
+            _WARM_STACK = ExitStack()
+            _WARM_SERVER = _RewriteServer(_WARM_STACK, threading.Event(), cancelled, reusable=True)
+        else:
+            _WARM_SERVER.stopped = threading.Event()
+            _WARM_SERVER.cancelled = cancelled
+        runtime = _WARM_SERVER
+    succeeded = False
+    try:
+        yield dict(cfg, _director35_server=runtime)
+        succeeded = True
+    finally:
+        runtime.cancelled = None
+        guard_tripped = runtime.lab is not None and runtime.lab.STOP.is_set()
+        if runtime.stopped.is_set() or guard_tripped or (cancelled and cancelled()):
+            unload_warm()
+        elif succeeded and unload_on_success:
+            unload_warm()
 
 
 @contextmanager
@@ -397,6 +485,7 @@ def song_session(cfg, cancelled=None):
     if cfg.get('director35') is None:
         yield cfg
         return
+    unload_warm()
     with ExitStack() as stack:
         runtime = _RewriteServer(stack, threading.Event(), cancelled)
         yield dict(cfg, _director35_server=runtime)
@@ -420,13 +509,18 @@ def _record_gpu(lab, path):
 
 
 @contextmanager
-def _running_server(cfg, lab, p, argv, run, stopped, cancelled):
+def _running_server(cfg, lab, p, argv, run, owner):
     from banana_mv import services as backend
 
     monitor_stop=threading.Event()
     monitor=None
     process = None
     stop_lock = threading.Lock()
+
+    def is_cancelled():
+        stopped = owner.stopped
+        cancelled = owner.cancelled
+        return stopped.is_set() or bool(cancelled and cancelled())
 
     def stop_process():
         with stop_lock:
@@ -439,8 +533,8 @@ def _running_server(cfg, lab, p, argv, run, stopped, cancelled):
             raise RuntimeError('ComfyUI 工作衝突，停止35B。')
     def watch():
         while not monitor_stop.wait(1):
-            if stopped.is_set() or (cancelled and cancelled()):
-                stopped.set()
+            if is_cancelled():
+                owner.stopped.set()
                 lab.STOP.set()
                 stop_process()
                 return
@@ -459,7 +553,7 @@ def _running_server(cfg, lab, p, argv, run, stopped, cancelled):
             raise ValueError('35B 僅支援 Windows 5070 本機版。')
         if lab.port_in_use(8091) or lab.port_in_use(8092):
             raise RuntimeError('請先關閉獨立35B實驗室；不接管既有程序。')
-        if stopped.is_set() or (cancelled and cancelled()):
+        if is_cancelled():
             raise InterruptedError('已停止35B。')
         guard()
         backend.comfy(cfg,'/free',{'unload_models':True,'free_memory':True},timeout=30)
@@ -467,7 +561,7 @@ def _running_server(cfg, lab, p, argv, run, stopped, cancelled):
         guard()
         _record_gpu(lab, run/'gpu_before.json')
         with (run/'llama_server.log').open('wb') as log:
-            if stopped.is_set() or (cancelled and cancelled()):raise InterruptedError('已停止35B。')
+            if is_cancelled():raise InterruptedError('已停止35B。')
             process = subprocess.Popen(argv, cwd=p.parent, env=lab.runtime_env(p),
                                        stdout=log, stderr=subprocess.STDOUT)
             lab.PROC = process
@@ -475,7 +569,7 @@ def _running_server(cfg, lab, p, argv, run, stopped, cancelled):
             monitor.start()
             until=time.monotonic()+600
             while time.monotonic()<until:
-                if stopped.is_set() or lab.STOP.is_set():raise InterruptedError('35B 停止／顯存保護。')
+                if is_cancelled() or lab.STOP.is_set():raise InterruptedError('35B 停止／顯存保護。')
                 if lab.PROC is None or lab.PROC.poll() is not None:
                     raise RuntimeError('35B 啟動失敗，請檢查 '+str(run/'llama_server.log'))
                 try:

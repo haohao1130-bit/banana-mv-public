@@ -1005,9 +1005,10 @@ def lean_commission(req, segment, tail, row, shoot_event, context, vocals, pictu
             parts.append(END_STATE_REQUEST.replace('After the six sections', 'After the shot paragraphs') + '\nUse stable authored character names in END_STATE, not clip-local subject numbers.')
         return '\n\n'.join(parts)
     parts.append('PYTHON FILLS IN LATER (do not deliberate): overall_soundscape and non_diegetic_music are replaced '
-                 'with the unchanged source song after you finish, so write each as one short line. Props and set '
+                 'with the unchanged source song, so write each as one short line. Props and set '
                  'dressing (furniture, a desk furnace, screens, drinks) are described inside the shots and need no '
-                 '<Subject> entry; give <Subject> entries only to the on-screen actors and, if useful, one environment.')
+                 '<Subject> entry; give <Subject> entries only to on-screen actors and, if useful, one unreferenced '
+                 'environment (no <Picture> tag).')
     parts.append("Write the guide's six native sections for this one clip.\n" + END_STATE_REQUEST)
     return '\n\n'.join(parts)
 
@@ -1038,7 +1039,24 @@ def motion_frame_parts(paths):
 
 
 _SETUP_BINDING = re.compile(
-    r'^(\s*)(<Picture\s*(\d+)>|@圖片\s*(\d+))\s*[=＝]\s*([^=＝\n]+?)\s*[=＝]\s*(S[1-8])\b', re.M)
+    r'^(\s*)(<Picture\s*(\d+)>|@圖片\s*(\d+))\s*[=＝]\s*([^=＝\n]+?)\s*[=＝]\s*(S[1-9]\d*)\b', re.M)
+_SETUP_ROLE_FIRST_BINDING = re.compile(
+    r'^(\s*)(<Picture\s*(\d+)>|@圖片\s*(\d+))\s*[=＝]\s*(S[1-9]\d*)\s*[=＝]\s*([^=＝:：\n，,。；;（(]+)', re.M)
+_PURE_ROLE_MAP_LINE = re.compile(r'^\s*S[1-9]\d*\s*[=＝:：]\s*(?:<Picture\s*\d+>|@圖片\s*\d+)\s*$', re.I)
+
+
+def _setup_role_names(fixed):
+    """Extract {role: name} from both '<Picture 1> = 名字 = S1' and '<Picture 1> = S1 = 名字'."""
+    from banana_mv.whole_song import cast_names
+    names = {}
+    for role, aliases in cast_names(fixed or '').items():
+        if aliases:
+            names[role.upper()] = aliases[0]
+    for *_, name, role in _SETUP_BINDING.findall(fixed or ''):
+        names.setdefault(role.upper(), name.strip())
+    for *_, role, name in _SETUP_ROLE_FIRST_BINDING.findall(fixed or ''):
+        names.setdefault(role.upper(), name.strip())
+    return names
 
 
 def fixed_settings_block(fixed, subjects=False):
@@ -1047,18 +1065,35 @@ def fixed_settings_block(fixed, subjects=False):
     subjects=True 是雙人自由攝影：人物由 Python 組 <Subject N>，所以綁定行改成
     「名字＝<Subject N>」，不讓 9B 看到 <Picture N>（接續段的 <Picture 1> 是上一段尾幀）。
     """
-    names = {role.upper(): name.strip() for *_, name, role in _SETUP_BINDING.findall(fixed)}
+    names = _setup_role_names(fixed)
     if subjects:
-        fixed = _SETUP_BINDING.sub(lambda m: f'{m[1]}{m[5].strip()}＝<Subject {m[6][1]}>', fixed)
-    # 使用者的「= S1」是給 Python 對 SRT 用的；官方指南的 (S1) 是「誰在說話」的標記。
+        fixed = _SETUP_BINDING.sub(lambda m: f'{m[1]}{m[5].strip()}＝<Subject {m[6][1:]}>', fixed)
+        fixed = _SETUP_ROLE_FIRST_BINDING.sub(lambda m: f'{m[1]}{m[6].strip()}＝<Subject {m[5][1:]}>', fixed)
+    # 使用者的「= S1」或「＝S1＝」是給 Python 對 SRT 用的；官方指南的 (S1) 是「誰在說話」的標記。
     # 兩個 S1 撞名會讓 9B 把不唱歌的人標成 (S1)，所以給 9B 看的版本拿掉角色代號。
-    shown = re.sub(r'\s*[=＝]\s*S[1-8]\b(?=\s*[，,。；;]|\s*$)', '', fixed, flags=re.M)
-    # 內文的 S1/S2 換成綁定的名字：「面對S2的攻勢」→「面對小語的攻勢」，不能直接刪掉變成「面對的攻勢」。
-    # 沒有綁定名字時沿用舊做法：「只有 S1 男主角」→「只有 男主角」。
-    def named(m):
-        name = names.get(m[1].upper(), '')
-        return '' if name and m.string.startswith(name, m.end()) else name   # 「S1 男主角」不疊字
-    shown = re.sub(r'(?<![A-Za-z<(])(S[1-8])\s*(?=[\u4e00-\u9fff])', named, shown)
+    shown = re.sub(r'((?:<Picture\s*\d+>|@圖片\s*\d+)\s*[=＝]\s*)S[1-9]\d*\s*[=＝]\s*',
+                   r'\1', fixed, flags=re.M | re.I)
+    shown = re.sub(r'\s*[=＝]\s*S[1-9]\d*\b(?=\s*[，,。；;：:\(（]|\s*$)', '', shown, flags=re.M | re.I)
+    # 內文的 S1..Sn 換成綁定的名字：「面對S2的攻勢」→「面對小語的攻勢」，「S4 bows」→「香客 bows」。
+    # 保留純對應表行（如「S1 = <Picture 1>」）不動。
+    def replace_line(line):
+        if _PURE_ROLE_MAP_LINE.match(line):
+            return line
+        def named(m):
+            role = m[1].upper()
+            name = names.get(role, '')
+            if not name:
+                return m[0]
+            tail_text = line[m.end():]
+            stripped = tail_text.lstrip(' ')
+            if stripped.startswith(name):
+                return ''
+            return name
+        # Replace standalone S1..Sn in Chinese or English prose (never <Subject 1> or (S1))
+        out = re.sub(r'(?<![A-Za-z0-9_<(\[])(S[1-9]\d*)\s*(?=[\u4e00-\u9fff])', named, line)
+        out = re.sub(r'(?<![A-Za-z0-9_<(\[])(S[1-9]\d*)(?![A-Za-z0-9_>)\]]|\s*[=＝]\s*<Picture)', named, out)
+        return out
+    shown = '\n'.join(replace_line(line) for line in shown.splitlines())
     return 'FIXED REFERENCE SETTINGS (identities, voices, world; not a mandatory cast list):\n' + shown
 
 
@@ -1125,6 +1160,22 @@ def _write_lean_prompt(cfg, req, segment, originals, tail, rewrite, progress,
             broken = degenerate_draft(body)
             if broken:
                 raise SceneStateError(broken)
+            out_of_range = sorted({
+                int(num)
+                for pair in re.findall(r'(?i)<\s*(?:picture|image)\s*(\d+)\s*>|\b(?:picture|image)\s+(\d+)\b', body)
+                for num in pair if num and int(num) > len(refs)
+            })
+            if out_of_range and not generic35 and repairs < LEAN_MAX_REPAIRS:
+                bad_refs = ', '.join(f'<Picture {n}>' for n in out_of_range)
+                problem = (f'[ERROR][Picture] {bad_refs} does not exist; only <Picture 1> through '
+                           f'<Picture {len(refs)}> are connected in this clip. Remove invalid '
+                           '<Picture N> tags (unreferenced environments/props have NO <Picture N> tag).')
+                rejections.append({'call': attempt + 1, 'kind': 'repair', 'reason': problem[:500]})
+                repairs += 1
+                attempts = base + [('text', 'REPAIR THIS CLIP ONLY. Fix exactly these conflicts with the commission, '
+                                    'keep everything else, and return all six sections plus END_STATE.\nCONFLICTS:\n'
+                                    + problem + '\nPREVIOUS DRAFT:\n' + body)]
+                continue
             prompt = normalize_mv_prompt(assemble(body, bool(tail)) if generic35 else body, len(refs))
             if len(originals) > 1 and not re.search(r'<Picture \d+>', prompt):
                 raise SceneStateError('多圖拍攝稿缺少原始圖片綁定。')

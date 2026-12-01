@@ -63,24 +63,29 @@ CAST_CONTINUITY = (
 # outline pass. Python owns the timeline; the outline never writes shots.
 OUTLINE_SYSTEM = """你是 BANANAMV 的編劇。你只寫「共同設定」與「逐段事件」，不寫鏡頭、切點、運鏡或英文提示詞；那是下一階段導演的工作。
 
-輸入：Python 已提供歌曲總長、固定的 clip_windows（段落已切好）、參考圖編號、author_setup、音樂段落與能量、SRT（若有）。不要更動段落時間，也不要回頭提問。
+輸入：Python 已提供歌曲總長、固定的 clip_windows（段落已切好）、參考圖編號、author_setup、音樂段落與能量、SRT（若有）、window_vocal_schedule（若有）與 active_action_loras（若有）。不要更動段落時間，也不要回頭提問。
 
 回傳一個 JSON 物件：
 {"setup":"共同設定中缺少的穩定事實或角色綁定",
  "beats":[{"index":<段號>,
-   "scene":"地點、天氣、光線、看得到的物件（新地點第一次出現才寫）",
+   "scene":"地點、天氣、光線、空間層次與看得到的物件（新地點或光影轉換時寫明）",
    "cast":"本段看得到的角色",
    "event":"誰做了什麼具體動作 → 對方怎麼反應 → 造成什麼結果與情緒",
+   "formation":"當段角色前後景深、站位幾何與走位關係（選填）",
    "end_state":"段尾的站位、朝向、道具，以及服裝或身上的狀態（濕、髒、破損、受傷）",
    "activity":"本段主要活動，限支援清單",
-   "style":"幾個動作或曲風關鍵字，沒有就留空"}],
- "notebook":"給後面導演階段的筆記：母題在哪裡埋、哪裡回收；招牌運鏡或剪接大招（第一人稱迎擊、荷蘭角、子彈時間、甩鏡等）打算放在哪幾段、各幾次（600 字內）"}
+   "style":"幾個動作、舞種或曲風關鍵字，沒有就留空"}],
+ "notebook":"給後面導演階段的筆記：全片視覺母題與光影演進；母題在哪裡埋、哪裡回收；招牌運鏡或剪接大招（局部微距推進、前景物體遮擋換人、第一人稱迎擊、荷蘭角、甩鏡、平行蒙太奇對切等）打算放在哪幾段、各幾次（600 字內）"}
 
 共同設定：只寫整首不變的事實——角色外貌與原始服裝（依原圖，不加配件）、體型比例、非人類角色的身體結構與移動方式、多條故事線時各角色所屬場景。author_setup 具權威，不要重複它。使用原始參考圖編號。不寫大綱、未來劇情、結局或導演意圖。
 
 逐段事件：
 - 每個 clip_window 都要填，依序，不跳號。
-- 一段 1～3 件事，要具體：「A 把信摔在桌上，B 停下腳步回頭，兩人僵在原地」，不要「氣氛緊張」；「A 轉身甩開外套，B 接住後跟上同一組舞步」，不要「熱舞」。
+- 一段 1～3 件事，要具體且有張力：「A 把信摔在桌上，B 停下腳步回頭，兩人僵在原地」，不要「氣氛緊張」；「A 轉身甩開外套掠過前景，B 低重心滑步切入接棒同一組舞步」，不要「熱舞」。
+- 拒絕單人乾站與輪流排隊做體操：即使單人主唱，也善用暗場局部細節（飾物、鞋底、樂器、手部蓄力）、前後景深窺視、貼身卡位、高低位差（蹲姿環繞 vs 中軸領唱）或雙線平行敘事鋪陳壓迫感與戲劇因果。
+- 嚴格對齊 window_vocal_schedule 與 SRT：前奏或標示 INSTRUMENTAL／無聲部的區間嚴禁寫成角色張嘴唱歌，改用環境光影揭示、肢體蓄力、步伐鋪墊或道具互動建立懸念，並在人聲落點（Vocal Drop）精準爆發或完成主唱權交接。
+- 若提供 active_action_loras（已掛載的舞蹈、節拍、編舞或武打模型），事件設計主動發揮該專長（如明確的舞種步伐交錯、攻防距離與受擊反應），不寫空泛標籤。
+- 嚴守 H3 物理可拍性：除非使用者劇本明寫，禁止「跳上他人肩膀疊羅漢、無支撐懸空飛天、多人肢體複雜纏繞」等易穿模崩壞動作；改用肩部微撞讓位、前景橫越遮擋、圍圈 Cypher 等紮實物理調度。
 - 每個關鍵動作（出手、碰撞、轉身、落地、交換位置）只發生一次，不重演；已發生的事不在下一段重寫。
 - 動作可在段尾沒做完（手伸到一半、舞步轉到一半），下一段同方向接著做完，不倒退重來。
 - 多人在場時每個人都有反應和視線，不罰站。
@@ -105,31 +110,43 @@ Follow the whole-song outline and the current window's source notes. Shared
 setup applies throughout. Use original picture numbers and the requested
 one-based slot index. Put a shot at 0. Other shot starts are clip-local and must
 increase strictly below the window's duration.
+Never slice a window mechanically into fixed equal intervals (e.g. 0s, 3s, 6s,
+9s, 12s); place cuts organically on vocal entries/handoffs, musical accents,
+foreground occlusion wipes or mid-action transitions.
 Python computes shot ends, overlap, media numbering and H3 fields.
 Continue the first supplied window from incoming_handoff. For each later window,
 continue from the preceding window's handoff in this response. Capture final
 positions, appearance, props and ongoing motion in one or two sentences.
 Start the clock at 0 for every slot, regardless of its index.
 Treat music cues as action or editing options; a beat does not require a cut.
-The window's planned keys are the outline's scene, cast, activity, style and end
-state. Follow them unless the window's source notes say otherwise.
+The window's planned keys are the outline's scene, cast, activity, style,
+formation and end state. Follow them unless the window's source notes say otherwise.
 Assign mode by actual on-screen activity. Honor authored events, roles,
 chronology and ending. Develop recurring visual motifs.
-Write finished English H3 camera prose with usable framing, camera motion,
-blocking, physical action and reaction. Give each viewpoint a new detail to
-reveal. Vary shot count by action, preserving deliberate long takes.
-Use measured or predicted music features as clues. Honor explicit SRT times and
-roles. Do not copy lyrics, recite them, or add subtitles. Untagged time does not
-imply silence. Do not invent heard sounds or new picture references.
+Write finished English H3 camera prose with concrete lens focal lengths (e.g.
+20mm/24mm low wide, 35mm/50mm handheld, 85mm portrait, 100mm macro), physical
+camera movement (rack focus, shoulder-mounted bob, whip-pan with slight inertial
+overshoot, dolly/arc), blocking, physical action and reaction. Give each
+viewpoint a new detail to reveal. Vary shot count by action, preserving
+deliberate long takes.
+Use measured or predicted music features as clues. Honor explicit SRT times,
+roles and vocal_schedule: during [INSTRUMENTAL / NO LIP-SYNC] spans keep mouths
+closed or breathing naturally without fake lip-sync, and land decisive framing
+when a tagged vocal drops. Do not copy lyrics, recite them, or add subtitles.
+Untagged time does not imply silence. Do not invent heard sounds or new picture
+references.
 The supplied images and shared JSON describe fixed production context. Apply the
-outline's camera and motif notes where relevant. Write one complete clips entry
-for each window in the final JSON, following required_clip_indices exactly.
+outline's camera and motif notes and any supplied creative_library ingredients
+(including mounted action/dance LoRA capabilities) where relevant. Write one
+complete clips entry for each window in the final JSON, following
+required_clip_indices exactly.
 After each non-final entry, write a comma and continue with the next index.
 Close the clips array and end the response only after the last required index.
 Optional reference examples illustrate detail only.
 Reserve the ending for its assigned slot. cast_bindings is the authoritative
-cast table. Name performers by their role label and original name. Never
-translate, swap or reassign them."""
+cast table. Name performers by their role label and original name (`S1` traits
+stay on `S1`, never swapped onto another S-role). Never translate, swap or
+reassign them."""
 
 
 # Distilled from validated BANANAMV renders (Dangerous Contract, Little Boxing
@@ -711,6 +728,86 @@ def _note(value):
     return re.sub(r'\s+', ' ', value).strip()[:600] if isinstance(value, str) else ''
 
 
+_SRT_TAG = re.compile(r'^\s*(\[\s*S[1-9]\d*(?:\s*\+\s*S[1-9]\d*)*\s*\])', re.I)
+
+
+def _window_vocal_schedule(local_cues, duration):
+    """Summarize clip-local instrumental gaps and tagged vocal windows for 35B."""
+    if not local_cues:
+        return f'0.00-{duration:.2f}s: [INSTRUMENTAL / NO TAGGED VOCALS]'
+    rows = []
+    first_start = max(0.0, float(local_cues[0]['clip_start']))
+    if first_start >= 1.0:
+        rows.append(f'0.00-{first_start:.2f}s: [INSTRUMENTAL / NO LIP-SYNC]')
+    for cue in local_cues:
+        cs = max(0.0, float(cue['clip_start']))
+        ce = min(float(duration), float(cue['clip_end']))
+        match = _SRT_TAG.match(cue.get('text', ''))
+        label = match[1].upper().replace(' ', '') if match else 'VOCAL'
+        rows.append(f'{cs:.2f}-{ce:.2f}s: {label}')
+    return '; '.join(rows)
+
+
+def _active_lora_hints(req, segment=None):
+    """Return enabled Action/Dance LoRA capability descriptions when present."""
+    from banana_mv.core import action_loras_for_segment
+    from banana_mv.director_library import LORA_HINTS
+    loras = action_loras_for_segment(req, segment) or {}
+    return [LORA_HINTS[key] for key in LORA_HINTS if loras.get(key, {}).get('enabled')]
+
+
+def _slot_library(req, segments_slice, windows):
+    """Attach active LoRA guidance and specialty movement/camera ingredients per batch."""
+    from banana_mv.dance_library import dance_prompt
+    from banana_mv.director_library import (ACTING_LIBRARY, CAMERA_LIBRARY,
+                                            EDIT_LIBRARY, MODE_LIBRARY, _format, _rank)
+    sections = []
+    lora_hints = _active_lora_hints(req, segments_slice[0] if segments_slice else None)
+    if lora_hints:
+        sections.append('ACTIVE DOWNSTREAM ADAPTERS:\n' + '\n'.join('- ' + h for h in lora_hints))
+    modes = []
+    fallback = req.get('director', 'auto')
+    for window in windows:
+        mode = (window.get('planned') or {}).get('activity') or (fallback if fallback in MODES else None)
+        if mode in MODES and mode not in modes:
+            modes.append(mode)
+    if not modes and lora_hints:
+        if any('Dance' in h or 'Beat-sync' in h or 'Choreography' in h for h in lora_hints):
+            modes.append('dance')
+        if any('Combat' in h or 'Fight Flow' in h for h in lora_hints):
+            modes.append('action')
+    event_text = ' '.join(
+        ' '.join(filter(None, ((w.get('planned') or {}).get('style', ''),
+                               (w.get('planned') or {}).get('scene', ''))))
+        for w in windows
+    )
+    offset = windows[0]['index'] if windows else 0
+    for mode in modes[:2]:
+        if mode == 'dance' and segments_slice:
+            sections.append(dance_prompt(segments_slice[0], include_music=False))
+        elif mode in MODE_LIBRARY:
+            sections.append(_format(f'MOVEMENT INGREDIENTS ({mode})',
+                                    _rank(MODE_LIBRARY[mode], mode, event_text, offset, 5)))
+    primary = modes[0] if modes else 'performance'
+    if lora_hints or modes:
+        sections.append(_format('CAMERA INGREDIENTS', _rank(CAMERA_LIBRARY, primary, event_text, offset, 4, True)))
+        sections.append(_format('EDITING INGREDIENTS', _rank(EDIT_LIBRARY, primary, event_text, offset, 3, True)))
+        sections.append(_format('PERFORMANCE INGREDIENTS', _rank(ACTING_LIBRARY, primary, event_text, offset, 3, True)))
+    return '\n\n'.join(sections)
+
+
+def _effective_author_setup(task, count):
+    """Include authored @圖片N binding lines placed inside brief when shared_setup omitted them."""
+    author_setup = task.get('author_setup', '')
+    if cast_bindings(author_setup):
+        return author_setup
+    extra = [line for line in str(task.get('brief', '')).splitlines() if _binding_parts(line)]
+    if not extra:
+        return author_setup
+    rescued = normalize_mv_prompt('\n'.join(extra), count)
+    return '\n\n'.join(filter(None, (author_setup, rescued)))
+
+
 def _shot_window(req, segment, window, ending):
     """Project authored windows onto the same clock as music cues and shot starts."""
     start = window['start']
@@ -729,6 +826,8 @@ def _shot_window(req, segment, window, ending):
         {key: cue[key] for key in ('clip_start', 'clip_end', 'text')}
         for cue in excerpt(req, local_segment)
     ]
+    if req.get('srt_cues'):
+        local['vocal_schedule'] = _window_vocal_schedule(local['srt'], duration)
     for key in ('transient_candidates_s', 'predicted_downbeats_s'):
         local[key] = [at for at in local[key] if 0 <= at < duration]
 
@@ -804,13 +903,14 @@ def _stream_shots(cfg, req, segments, originals, work, rewrite, task, fingerprin
 
     if progress:
         progress(len(accepted), len(segments), bool(state['beats']))
-    names = cast_names(task['author_setup'])
-    pictures_by_name = cast_pictures(task['author_setup'])
-    bindings = cast_bindings(task['author_setup'])
+    effective_setup = _effective_author_setup(task, count)
+    names = cast_names(effective_setup)
+    pictures_by_name = cast_pictures(effective_setup)
+    bindings = cast_bindings(effective_setup)
     if not state['beats'] and (authored := authored_beats(task)):
         state['beats'] = authored
         state['beat_keys'] = [{} for _ in authored]
-        state['setup'] = task['author_setup']
+        state['setup'] = effective_setup
         state['outline_source'] = 'authored_shots'
         # Visible proof in the run folder that the full script skipped the outline.
         (work / 'whole_song_outline_skipped.txt').write_text(
@@ -820,9 +920,23 @@ def _stream_shots(cfg, req, segments, originals, work, rewrite, task, fingerprin
         save_outline()
     if not state['beats']:
         from banana_mv.director_examples import reference_index
+        outline_payload = {**_outline_task(task), 'cast_bindings': bindings}
+        if task.get('srt'):
+            outline_payload['window_vocal_schedule'] = [
+                {'index': w['index'],
+                 'schedule': _window_vocal_schedule(
+                     [{'clip_start': max(0.0, c['start'] - w['start']),
+                       'clip_end': min(w['duration'], c['end'] - w['start']),
+                       'text': c.get('text', '')}
+                      for c in task['srt'] if c['start'] < w['end'] and c['end'] > w['start']],
+                     w['duration'])}
+                for w in task['clip_windows']
+            ]
+        if lora_hints := _active_lora_hints(req):
+            outline_payload['active_action_loras'] = lora_hints
         outline = direct(OUTLINE_SYSTEM + '\nSupported activities: ' + ', '.join(MODES)
                          + '\nREFERENCE INDEX (activity: keys):\n' + reference_index(),
-                         {**_outline_task(task), 'cast_bindings': bindings}, 'outline')
+                         outline_payload, 'outline')
         beats = outline.get('beats')
         if not isinstance(beats, list) or len(beats) != len(segments):
             raise SceneStateError(f'全曲大綱須完整填寫 {len(segments)} 個段落槽。')
@@ -830,7 +944,7 @@ def _stream_shots(cfg, req, segments, originals, work, rewrite, task, fingerprin
             if not isinstance(beat, dict) or type(beat.get('index')) is not int or beat['index'] != number:
                 raise SceneStateError(f'全曲大綱第 {number} 槽編號不符。')
         setup = _visual(outline.get('setup', ''), 'setup', req, count, False)
-        authored_roles = role_pictures(task['author_setup'])
+        authored_roles = role_pictures(effective_setup)
         for role, picture in role_pictures(setup).items():
             if role in authored_roles and authored_roles[role] != picture:
                 raise SceneStateError(f'全曲大綱改動了共同設定的 {role} 圖片綁定。')
@@ -844,7 +958,7 @@ def _stream_shots(cfg, req, segments, originals, work, rewrite, task, fingerprin
         for keys in state['beat_keys']:
             if keys.get('cast'):
                 keys['cast'] = fix_cast_labels(keys['cast'], names, pictures_by_name)
-        state['setup'] = '\n\n'.join(filter(None, (task['author_setup'], setup)))
+        state['setup'] = '\n\n'.join(filter(None, (effective_setup, setup)))
         if _note(outline.get('notebook')):
             state['notebook'].append({'after': 'outline', 'text': _note(outline.get('notebook'))})
         save()
@@ -929,6 +1043,8 @@ def _stream_shots(cfg, req, segments, originals, work, rewrite, task, fingerprin
                 }
                 if examples := _slot_examples(req, windows, state['setup']):
                     local_task['reference_examples'] = examples
+                if library := _slot_library(req, segments[start:stop], windows):
+                    local_task['creative_library'] = library
                 if state['last_error']:
                     local_task['previous_validation_error'] = state['last_error']
                 stream = _ClipStream(accept, len(windows))
