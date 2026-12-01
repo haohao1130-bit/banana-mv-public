@@ -19,6 +19,9 @@ assert(!html.includes('globalSageBox'));
 assert(!html.includes('sage-status'));
 assert(/id="kitchen_attention" type="checkbox" checked>/.test(html));
 assert(html.includes('sage_attention:false'));
+assert(/id="dual-director" type="checkbox" disabled>/.test(html));
+assert(html.includes("dual_director:full&&$('dual-director').checked"));
+assert(html.includes("$('dual-director').checked=request.dual_director===true;"));
 assert(html.indexOf('id="final-previews"')<html.indexOf('id="clip-review"'),
   'finished master and 1080P controls belong above the per-clip take list');
 assert(html.indexOf('id="upscale-again"')<html.indexOf('id="upscale-preview"'),
