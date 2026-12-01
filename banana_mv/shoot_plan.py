@@ -1062,6 +1062,8 @@ def fixed_settings_block(fixed, subjects=False):
 def _write_lean_prompt(cfg, req, segment, originals, tail, rewrite, progress,
                        row, shoot_event, context, vocals, pictures, connected):
     from banana_mv.continuity import absent_pictures, cast_errors, split_end_state
+    from banana_mv.dual_director import native_mode, finalize_native_shots
+    native_dual = native_mode(req)
     refs = ([tail] if tail else []) + list(originals)
     generic35 = cfg.get('director35') is not None
     text = lean_commission(req, segment, tail, row, shoot_event, context, vocals, pictures, connected,
@@ -1118,17 +1120,25 @@ def _write_lean_prompt(cfg, req, segment, originals, tail, rewrite, progress,
             prompt = normalize_mv_prompt(assemble(body, bool(tail)) if generic35 else body, len(refs))
             if len(originals) > 1 and not re.search(r'<Picture \d+>', prompt):
                 raise SceneStateError('多圖拍攝稿缺少原始圖片綁定。')
-            if vocals or req.get('dual_director_version') == 2:
+            native_draft = prompt
+            overlap = segment.get('handoff_overlap_frames', 0) if tail and native_dual else 0
+            if native_dual:
+                prompt = finalize_native_shots(prompt, row['shots'], overlap)
+            if vocals or native_dual:
                 prompt, removed = clean_lyric_output(prompt, dict(req, lyrics_reference_version=2))
                 segment['lyric_reference_cleanup'] = {'removed_spans': removed}
-                prompt = _apply_source_performance(prompt, vocals, context.get('fixed_reference_settings', ''))
+                from banana_mv.core import FPS
+                timeline = [dict(cue, clip_start=cue['clip_start'] + overlap / FPS,
+                                 clip_end=cue['clip_end'] + overlap / FPS)
+                            for cue in vocals] if overlap else vocals
+                prompt = _apply_source_performance(prompt, timeline, context.get('fixed_reference_settings', ''))
             problems = cast_errors(prompt, row.get('event', ''), context.get('fixed_reference_settings', ''), bool(tail))
             if problems and repairs < LEAN_MAX_REPAIRS:
                 rejections.append({'call': attempt + 1, 'kind': 'repair', 'reason': ' | '.join(problems)[:500]})
                 repairs += 1
                 attempts = base + [('text', 'REPAIR THIS CLIP ONLY. Fix exactly these conflicts with the commission, '
                                     + ('keep everything else, and return short bindings, shots and END_STATE.\nCONFLICTS:\n' if generic35 else 'keep everything else, and return all six sections plus END_STATE.\nCONFLICTS:\n')
-                                    + '\n'.join(problems) + '\nPREVIOUS DRAFT:\n' + prompt)]
+                                    + '\n'.join(problems) + '\nPREVIOUS DRAFT:\n' + (native_draft if native_dual else prompt))]
                 continue
             # 修稿兩輪後仍有衝突：交出這版並標示，讓使用者在毛片室決定，不再無限重寫。
             if problems:
