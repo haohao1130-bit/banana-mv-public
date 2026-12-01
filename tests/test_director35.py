@@ -42,7 +42,7 @@ class Director35Tests(unittest.TestCase):
                          {'director35_kv':'unsupported'}):
             with self.subTest(override=override),self.assertRaises(ValueError):
                 director35.options({'director_engine':'35b',**override})
-    def test_whole_song_reuses_process_then_waits_for_gpu_release(self):
+    def test_whole_song_reuses_process_without_vram_transition_gates(self):
         import threading
         from banana_mv import services
 
@@ -59,7 +59,7 @@ class Director35Tests(unittest.TestCase):
                 executable=mock.Mock(return_value=root/'llama-server.exe'),
                 args_for=mock.Mock(return_value=['llama-server.exe', '--no-mmproj']),
                 check_gguf=mock.Mock(), runtime_env=mock.Mock(return_value={}),
-                gpu=mock.Mock(return_value={'free_mib': 11400}),
+                gpu=mock.Mock(return_value={'free_mib': 10000}),
                 port_in_use=mock.Mock(return_value=False),
                 local_json=mock.Mock(return_value={'status': 'ok'}),
                 save=lambda path, data: path.write_text(json.dumps(data, default=str), encoding='utf-8'),
@@ -68,6 +68,7 @@ class Director35Tests(unittest.TestCase):
             def terminate():
                 proc.poll.return_value = 0
                 lab.PROC = None
+                lab.gpu.return_value = {'free_mib': 8500}
 
             lab.stop_process = mock.Mock(side_effect=terminate)
             with mock.patch.object(director35, 'ROOT', root), \
@@ -90,13 +91,25 @@ class Director35Tests(unittest.TestCase):
                     lab.stop_process.assert_not_called()
                 lab.stop_process.assert_called_once()
                 self.assertEqual(len(list((root/'runs').glob('*/formal.txt'))), 3)
-                self.assertEqual(len(list((root/'runs').glob('*/gpu_after.json'))), 1)
+                before, = list((root/'runs').glob('*/gpu_before.json'))
+                after, = list((root/'runs').glob('*/gpu_after.json'))
+                self.assertEqual(json.loads(before.read_text())['free_mib'], 10000)
+                self.assertEqual(json.loads(after.read_text())['free_mib'], 8500)
 
-    def test_release_wait_fails_when_gpu_stays_loaded(self):
-        lab = SimpleNamespace(gpu=lambda: {'free_mib': 850},
-                              port_in_use=lambda port: False)
-        with self.assertRaisesRegex(RuntimeError, '顯存未回收'):
-            director35._released_gpu(lab, {'free_mib': 11400}, timeout=0)
+    def test_exit_wait_checks_port_not_vram(self):
+        lab = SimpleNamespace(gpu=mock.Mock(side_effect=AssertionError('VRAM not a gate')),
+                              port_in_use=mock.Mock(return_value=False))
+        director35._wait_for_port_release(lab, timeout=0)
+        lab.gpu.assert_not_called()
+        lab.port_in_use.return_value = True
+        with self.assertRaisesRegex(RuntimeError, '8091'):
+            director35._wait_for_port_release(lab, timeout=0)
+
+    def test_transition_gpu_telemetry_is_best_effort(self):
+        lab = SimpleNamespace(gpu=mock.Mock(side_effect=RuntimeError('nvidia-smi unavailable')),
+                              save=mock.Mock())
+        director35._record_gpu(lab, Path('unused.json'))
+        lab.save.assert_not_called()
 
     def test_preserve_interleaved_picture_order(self):
         msg=director35.messages('system',[('text','<Picture 1>:'),('image',ImageStub()),
