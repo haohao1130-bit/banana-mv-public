@@ -897,9 +897,10 @@ def _stream_shots(cfg, req, segments, originals, work, rewrite, task, fingerprin
                     accept(clip)
 
         # Keep the same segment boundaries when resuming partway through a group.
-        group_start = (len(accepted) // SHOT_GROUP_SIZE) * SHOT_GROUP_SIZE
-        for group_start in range(group_start, len(segments), SHOT_GROUP_SIZE):
-            stop = min(group_start + SHOT_GROUP_SIZE, len(segments))
+        group_size = LEGACY_BATCH_SIZE if req.get('dual_director') else SHOT_GROUP_SIZE
+        group_start = (len(accepted) // group_size) * group_size
+        for group_start in range(group_start, len(segments), group_size):
+            stop = min(group_start + group_size, len(segments))
             for attempt in range(2):
                 start = len(accepted)
                 if start == stop:
@@ -977,6 +978,8 @@ def ensure_whole_song_plan(cfg, req, segments, originals, work, rewrite, *, prog
         task['author_setup'] = normalize_mv_prompt(author_setup, count) if author_setup else ''
         task['director'] = req.get('director_engine', '9b')
         task['delivery'] = 'fixed_slots'
+        if req.get('dual_director'):
+            task['dual_director'] = True
     fingerprint = digest(task)
     path = Path(work) / 'director_plan.json'
     if path.is_file():

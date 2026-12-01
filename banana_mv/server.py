@@ -298,6 +298,13 @@ def local_prompt(cfg, req, segment, original, tail, *, scene_input=None, event_c
     if req.get('director_schema') == whole_song.VERSION:
         segment['director_mode'] = segment['director_plan']['mode']
         source = 'whole_song_slots' if req.get('whole_song_director') else 'whole_song_director'
+        if req.get('dual_director'):
+            from banana_mv import dual_director
+            row = dual_director.cached_row(req, segment)
+            source = 'dual_director_35b_9b'
+            segment['prompt_profile'] = {'source':source, 'writer_calls':0, 'contract_check_calls':0,
+                                         'detail_writer_calls':segment['dual_director_cache']['attempts']}
+            return whole_song.h3_prompt(req, dict(segment, director_plan=row), len(original) if isinstance(original, list) else 1, tail)
         segment['prompt_profile'] = {'source':source, 'writer_calls':0, 'contract_check_calls':0}
         return whole_song.h3_prompt(req, segment, len(original) if isinstance(original, list) else 1, tail)
     if req.get('director_schema') in (5,6) and req.get('rewrite',True):
@@ -715,6 +722,25 @@ def worker(job, cfg, original, song, drive):
             if direct_script or job['request'].get('plan_review'):
                 job['plan_preview_setup']=plan.get('shared_setup','')
             job['status']='running'; write_state(job)
+        # The song_session above is closed before any 9B request. Preserve the
+        # 35B plan and persist independent detail commissions before H3 or review.
+        if job['request'].get('dual_director') and not job['request'].get('prompt_source_job'):
+            from banana_mv import dual_director
+            if not approved_review:
+                job['status'] = 'planning_story'
+                for seg in job['segments']:
+                    if job['id'] in CANCEL:
+                        raise InterruptedError('已停止雙導演細節稿。')
+                    job['dual_director_progress'] = {'completed': seg['index'], 'total': len(job['segments'])}
+                    write_state(job)
+                    dual_director.prepare(cfg, job['request'], seg, work, backend.rewrite_local,
+                                          cancelled=lambda: job['id'] in CANCEL)
+                    job['dual_director_progress']['completed'] = seg['index'] + 1
+                    write_state(job)
+                job['status'] = 'running'; write_state(job)
+            else:
+                for seg in job['segments']:
+                    dual_director.cached_row(job['request'], seg)
         if job['request'].get('plan_review') and not approved_review:
             if job['id'] in CANCEL:
                 job['status']='cancelled';write_state(job);return
@@ -1046,7 +1072,17 @@ def route_director(req):
 
 
 def start(req):
-    req = route_director(dict(req))
+    req = dict(req)
+    dual = req.get('dual_director', False)
+    if not isinstance(dual, bool):
+        raise ValueError('雙導演設定必須為布林值。')
+    if dual:
+        if backend.PORT != 8193 or not req.get('rewrite', True) or req.get('direct_script'):
+            raise ValueError('雙導演僅支援 5070 本機自動導演。')
+        req.update(whole_song_director=True, director_engine='35b', rewriter_thinking=True)
+    req = route_director(req)
+    if dual and req.get('director_engine') != '35b':
+        raise ValueError('雙導演需要可用的35B，不會自動降級為9B。')
     full_director = req.get('whole_song_director', False)
     if not isinstance(full_director, bool):
         raise ValueError('全曲導演設定必須為布林值。')
@@ -1156,6 +1192,8 @@ def start(req):
             for old, new in zip(source['segments'], plan):
                 for key in ('director_plan', 'fixed_reference_settings', 'direction_ending_contract'):
                     new[key] = old[key]
+                if dual:
+                    new['dual_director_cache'] = copy.deepcopy(old['dual_director_cache'])
     if vocal and abs(source_audio_duration(drive)-seconds)>1/FPS:
         raise ValueError('人聲與原曲長度不一致；請輸出同起點、保留前後靜音的人聲。')
     aspect = req.get('aspect','16:9')
@@ -1188,6 +1226,10 @@ def start(req):
     if (options.get('anti_jelly') or options.get('sage_attention')) and req['plan_review'] and req.get('rewrite', True):
         graph.update(build_workflow(images_comfy, 'preflight.wav', *size, plan[0]['model_frames'], '', seed, **options))
     preflight(cfg, graph)
+    if dual and not source_plan:
+        from banana_mv.dual_director import nine_config
+        preflight(nine_config(cfg), {'encoder':{'class_type':'CLIPLoader','inputs':{'clip_name':cfg['rewriter']['model']}},
+                                    'generate':{'class_type':'TextGenerate','inputs':{}}})
     if req['director_schema'] == whole_song.VERSION and cfg.get('director35') is None and not req['plan_review'] and not source_plan:
         preflight(cfg, {'encoder':{'class_type':'CLIPLoader','inputs':{'clip_name':cfg['rewriter']['model']}},
                         'generate':{'class_type':'TextGenerate','inputs':{}}})
@@ -1239,6 +1281,7 @@ def plan_revision(job):
                          'segments':[{k:s.get(k) for k in ('index','start','seconds','frames',
                                       'model_frames','director_plan','direction_ending_contract') +
                                      (('fixed_reference_settings',) if 'fixed_reference_settings' in s else ()) +
+                                     (('dual_director_cache',) if job['request'].get('dual_director') else ()) +
                                      (('audio_evidence',) if job['request'].get('music_structure') else ())}
                                      for s in job['segments']]})
 
