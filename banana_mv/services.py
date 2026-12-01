@@ -298,6 +298,19 @@ def rewrite_local(cfg, system, parts, job_id):
 
 
 def _rewrite_once(cfg, system, parts, job_id, stopped):
+    from banana_mv import director_meter
+    call = director_meter.begin(cfg, system, parts, job_id)
+    try:
+        result = _execute_rewrite(cfg, system, parts, job_id, stopped, call)
+    except Exception as error:
+        director_meter.finish_call(call, 'cancelled' if stopped.is_set() or isinstance(error, InterruptedError) else 'error')
+        raise
+    director_meter.finish_call(call, 'done', result)
+    return result
+
+
+def _execute_rewrite(cfg, system, parts, job_id, stopped, meter_call):
+    from banana_mv import director_meter
     graph, names = build_rewrite_graph(cfg, system, parts, job_id)
     entry = None
     prompt_id = None
@@ -306,6 +319,7 @@ def _rewrite_once(cfg, system, parts, job_id, stopped):
         if stopped.is_set():
             raise InterruptedError('已停止 9B 改寫。')
         prompt_id = queue_prompt(cfg, graph)
+        director_meter.mark(meter_call, stage='queued', prompt_id=prompt_id)
         with _REWRITE_PROMPT_LOCK:
             _REWRITE_PROMPT_ID = prompt_id
         if stopped.is_set():
@@ -328,12 +342,19 @@ def _rewrite_once(cfg, system, parts, job_id, stopped):
                                 thinking_only=text == '' and bool(thinking))
         raise _EmptyRewrite(f'本地 9B 改寫回傳空白。ComfyUI 任務 ID：{prompt_id}')
     finally:
+        if prompt_id is not None and (observe := cfg.get('_director9b_progress')):
+            # Monitoring must not break cleanup or turn a valid draft into an error.
+            try:
+                director_meter.record_progress(meter_call, observe(prompt_id))
+            except Exception:
+                pass
         with _REWRITE_PROMPT_LOCK:
             if prompt_id is not None and _REWRITE_PROMPT_ID == prompt_id:
                 _REWRITE_PROMPT_ID = None
         for name in names:
             (Path(cfg['comfy_input_dir'])/name).unlink(missing_ok=True)
         if entry is not None and cfg.get('free_after_rewrite', True):
+            director_meter.mark(meter_call, stage='unloading')
             comfy(cfg, '/free', {'unload_models': True, 'free_memory': True})
 
 

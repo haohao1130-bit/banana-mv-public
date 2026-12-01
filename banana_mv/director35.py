@@ -76,7 +76,8 @@ def snapshot():
         state = dict(_STATS)
     if state.get('active'):
         state['elapsed_s'] = round(time.monotonic()-state['started'],1)
-    state.pop('started',None)
+    if 'started' in state:
+        state['started_at'] = state.pop('started')
     return state
 
 def _number(value):

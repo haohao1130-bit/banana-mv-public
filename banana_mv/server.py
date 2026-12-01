@@ -161,7 +161,9 @@ def progress_config(cfg, job_id):
     if LIVE_PROGRESS is None:
         return cfg
     return dict(cfg, _observe_comfy_prompt=lambda prompt_id, graph:
-                LIVE_PROGRESS.queued(job_id, prompt_id, graph))
+                LIVE_PROGRESS.queued(job_id, prompt_id, graph),
+                _director9b_progress=lambda prompt_id:
+                LIVE_PROGRESS.rewrite_snapshot(prompt_id, completed=True))
 
 
 def clear_progress(job_id):
@@ -290,6 +292,19 @@ def preflight_five_frame(cfg, req, images, size, seg, seed):
 
 
 def local_prompt(cfg, req, segment, original, tail, *, scene_input=None, event_catalog=None,progress=None):
+    from banana_mv import director_meter
+    scoped = director_meter.clip_config(cfg, req, segment, original, tail)
+    try:
+        prompt = _local_prompt(scoped, req, segment, original, tail, scene_input=scene_input,
+                               event_catalog=event_catalog, progress=progress)
+    except Exception as error:
+        director_meter.finish_clip(scoped, segment, 'cancelled' if isinstance(error, InterruptedError) else 'error')
+        raise
+    director_meter.finish_clip(scoped, segment, 'done', prompt)
+    return prompt
+
+
+def _local_prompt(cfg, req, segment, original, tail, *, scene_input=None, event_catalog=None,progress=None):
     # Only local model calls; never silently fall back to a paid API.
     if req.get('director_schema') == whole_song.DIRECT_SCRIPT:
         segment['director_mode'] = segment['director_plan']['mode']
@@ -407,6 +422,8 @@ def local_prompt(cfg, req, segment, original, tail, *, scene_input=None, event_c
             im.thumbnail((768,768))
             parts += [('text', f'<Picture {i}>:'), ('image', im.copy())]
     guide = Path(cfg['guides']['ref']).read_text(encoding='utf-8')
+    from banana_mv.director_meter import with_context
+    cfg = with_context(cfg, guide_loaded=True)
     guide += (f'\nConnected media: {picture_count} pictures, one audio, ZERO reference videos. '
               'Use only connected Picture tags and <Audio 1>. Refer to the output as '
               'the generated clip in plain text, never as a Video media tag. '
@@ -1648,11 +1665,16 @@ class Handler(WebHandler):
                                    'version':SERVER_BUILD})
         if url.path=='/api/mv/face-refine-capability':
             return self.send_json({'local5070':backend.PORT==8193})
-        if url.path=='/api/mv/director35-progress':
+        if url.path in ('/api/mv/director35-progress', '/api/mv/director-progress'):
             if backend.PORT != 8193:
                 return self.send_json({'local5070':False})
-            from banana_mv import director35
-            return self.send_json(dict(director35.snapshot(),local5070=True))
+            from banana_mv import director35, director_meter
+            large = director35.snapshot()
+            if url.path == '/api/mv/director35-progress':
+                large.pop('started_at', None)
+                return self.send_json(dict(large, local5070=True))
+            return self.send_json(dict(director_meter.current(large, director_meter.snapshot(LIVE_PROGRESS)),
+                                       local5070=True))
         if url.path=='/api/mv/dan-fire':
             if FIRE_MONITOR is None:
                 return self.send_json({'local5070': False, 'available': False})

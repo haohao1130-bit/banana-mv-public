@@ -67,6 +67,7 @@ def rewrite_clip(job_id,index,previous_take=None,*,rewriter_options=None):
 
 def _worker(job,cfg,index,originals,version,previous_take=None):
     seg=job['segments'][index];work=app.job_dir(job['id'])
+    cfg=app.progress_config(cfg,job['id'])
     try:
         tail=None
         if app.is_continuation(job['request']['mode']) and index:
@@ -103,4 +104,6 @@ def _worker(job,cfg,index,originals,version,previous_take=None):
                                'pending_version':version}
     finally:
         try:app.write_state(job)
-        finally:app.GPU_LOCK.release()
+        finally:
+            try:app.clear_progress(job['id'])
+            finally:app.GPU_LOCK.release()
