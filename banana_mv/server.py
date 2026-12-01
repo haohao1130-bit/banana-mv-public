@@ -161,7 +161,9 @@ def progress_config(cfg, job_id):
     if LIVE_PROGRESS is None:
         return cfg
     return dict(cfg, _observe_comfy_prompt=lambda prompt_id, graph:
-                LIVE_PROGRESS.queued(job_id, prompt_id, graph))
+                LIVE_PROGRESS.queued(job_id, prompt_id, graph),
+                _director9b_progress=lambda prompt_id:
+                LIVE_PROGRESS.rewrite_snapshot(prompt_id, completed=True))
 
 
 def clear_progress(job_id):

@@ -28,6 +28,7 @@ class DirectorMeterTests(unittest.TestCase):
             cfg = dict(services.DEFAULTS, comfy_input_dir=tmp, free_after_rewrite=False)
             cfg = meter.clip_config(cfg, req, seg, ['a', 'b'], True)
             cfg = meter.with_context(cfg, guide_loaded=True, srt_cues=3, continuity_frames=5)
+            cfg['_director9b_progress'] = lambda prompt: live.rewrite_snapshot(prompt, completed=True)
             def queue(config, graph):
                 live.queued('movie', 'actual', graph)
                 return 'actual'
@@ -40,6 +41,7 @@ class DirectorMeterTests(unittest.TestCase):
                 self.assertTrue(status['guide_loaded'])
                 self.assertEqual(status['clip_index'], 1)
                 self.assertEqual(status['image_count'], 0)
+                live.receive({'type': 'executing', 'data': {'prompt_id': 'actual', 'node': None}})
                 return {'outputs': {'result': {'text': ['raw']}}}
             with patch.object(services, 'queue_prompt', side_effect=queue), patch.object(services, 'wait_prompt', side_effect=wait):
                 self.assertEqual(services.rewrite_local(cfg, 'guide', [('text', 'shot')], 'call'), 'raw')
@@ -56,7 +58,8 @@ class DirectorMeterTests(unittest.TestCase):
             self.assertEqual(status['final_chars'], len(final))
             self.assertEqual(status['rejections'], 1)
             self.assertEqual(status['lyric_spans_removed'], 2)
-            self.assertNotIn('generated', status)
+            self.assertEqual(status['generated'], 12)
+            self.assertEqual(status['generation_max'], 8192)
             self.assertNotIn('prompt_id', seg['director9b_telemetry'])
             self.assertEqual(seg['director9b_telemetry']['stage'], 'done')
             other = meter.clip_config(cfg, req, {'index': 2}, ['a'], None)
@@ -88,6 +91,19 @@ class DirectorMeterTests(unittest.TestCase):
         live.receive({'type': 'progress', 'data': {'prompt_id': 'actual', 'node': 'h3', 'value': 2, 'max': 12}})
         self.assertIsNone(live.rewrite_snapshot('actual'))
         self.assertEqual(live.snapshot('movie')['node'], 'KSampler')
+        self.assertEqual(live.rewrite_snapshot('actual', completed=True)['value'], 10)
+        live.queued('movie', 'next', {'h3': {'class_type': 'KSampler'}})
+        self.assertIsNone(live.rewrite_snapshot('actual', completed=True))
+
+    def test_optional_legacy_metadata(self):
+        cfg = meter.clip_config({}, {}, {}, [], None)
+        call = meter.begin(cfg, 'guide', [], 'legacy')
+        self.assertIsNone(meter.snapshot()['clip_index'])
+        self.assertIsNone(meter.snapshot()['model'])
+        meter.finish_call(call, 'done', 'raw')
+        seg = {}
+        meter.finish_clip(cfg, seg, 'done', 'final')
+        self.assertEqual(seg['director9b_telemetry']['final_chars'], 5)
 
     def test_actual_rewriter_failure_keeps_error_visible(self):
         with tempfile.TemporaryDirectory() as tmp:

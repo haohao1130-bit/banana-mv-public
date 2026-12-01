@@ -708,7 +708,7 @@ function renderDirector35Meter(info){
   const source={dual_native:'35B定稿＋通告單',clip:'Python通告單',srt_camera:'SRT專用攝影',rewrite:'本地改寫'}[info.source]||'本地改寫';
   const clip=Number.isInteger(info.clip_index)?'第 '+(info.clip_index+1)+(info.clip_total?' / '+info.clip_total:'')+' 段':'';
   $('director35-meter-stage').textContent=stage;
-  $('director35-meter-config').textContent=['9B Ref2VA',info.thinking?'思考 ON':'思考 OFF',info.mtp?'MTP '+String(info.mtp).toUpperCase():'',source,clip].filter(Boolean).join('｜');
+  $('director35-meter-config').textContent=['9B Ref2VA',info.thinking===true?'思考 ON':info.thinking===false?'思考 OFF':'',info.mtp===true?'MTP 設定 ON':info.mtp===false?'MTP 設定 OFF':info.mtp?'MTP 設定 '+String(info.mtp).toUpperCase():'',source,clip].filter(Boolean).join('｜');
   $('director9b-generated').textContent=fmt(info.generated)+(Number.isFinite(info.generation_max)?' / '+fmt(info.generation_max):'');
   $('director9b-rate').textContent=fmt(info.generation_rate,' /s',1);
   $('director9b-elapsed').textContent=fmt(info.clip_elapsed_s??info.elapsed_s,' 秒',1);
@@ -721,7 +721,7 @@ function renderDirector35Meter(info){
   else if(info.active){bar.removeAttribute('value');}
   else{bar.hidden=true;bar.removeAttribute('value');}
   const notes=[Number.isFinite(info.image_count)?'實際模型圖片 '+fmt(info.image_count)+' 張':'',Number.isFinite(info.input_chars)?'輸入文字 '+fmt(info.input_chars)+' 字元':'',Number.isFinite(info.rejections)?'退稿 '+fmt(info.rejections)+' 次':'',Number.isFinite(info.lyric_spans_removed)?'歌詞清理 '+fmt(info.lyric_spans_removed)+' 處':'',Number.isFinite(info.warnings)?'角色警告 '+fmt(info.warnings)+' 項':'',info.budget?'生成上限 '+fmt(info.budget):''];
-  $('director35-meter-note').textContent=notes.filter(Boolean).join('｜')+'。進度與速度來自 ComfyUI 節點回報，不等同完稿比例；未回報的數據以 — 顯示。';
+  $('director35-meter-note').textContent=notes.filter(Boolean).join('｜')+'。進度與速度來自 ComfyUI 節點最後回報，不等同完稿比例；未回報的數據以 — 顯示。';
   mobile.hidden=!info.active;
   mobile.textContent='9B '+(clip?clip+'｜':'')+stage+(Number.isFinite(info.generation_rate)?'｜'+fmt(info.generation_rate,' /s',1):'');
   return;

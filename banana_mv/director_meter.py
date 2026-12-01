@@ -20,7 +20,7 @@ def clip_config(cfg, req, segment, originals, tail):
     dual = native_mode(req)
     return dict(cfg, _director9b_context={
         'scope': uuid.uuid4().hex,
-        'clip_index': segment['index'],
+        'clip_index': segment.get('index'),
         'clip_total': segment.get('segment_count'),
         'source': 'dual_native' if dual else 'clip',
         'reference_images': len(originals) if isinstance(originals, list) else 1,
@@ -33,7 +33,7 @@ def clip_config(cfg, req, segment, originals, tail):
 def begin(cfg, system, parts, job_id):
     context = cfg.get('_director9b_context', {})
     group = context.get('scope') or job_id
-    rw = cfg['rewriter']
+    rw = cfg.get('rewriter', {})
     now = time.monotonic()
     call = uuid.uuid4().hex
     with _LOCK:
@@ -44,8 +44,8 @@ def begin(cfg, system, parts, job_id):
         _STATE.update({k: v for k, v in context.items() if k not in ('scope', 'overlap_shot')})
         _STATE.update(_group=group, _call=call, _started=now, _clip_started=clip_started,
                       engine='9b', active=True, stage='loading', started_at=now,
-                      source=context.get('source', 'rewrite'), model=rw['model'],
-                      thinking=bool(rw['thinking']), mtp=rw.get('mtp'), budget=rw['max_length'],
+                      source=context.get('source', 'rewrite'), model=rw.get('model'),
+                      thinking=rw.get('thinking'), mtp=rw.get('mtp'), budget=rw.get('max_length'),
                       attempt=calls, image_count=sum(kind == 'image' for kind, _ in parts),
                       input_chars=len(system) + sum(len(value) for kind, value in parts if kind == 'text'))
     return call
@@ -55,6 +55,18 @@ def mark(call, **fields):
     with _LOCK:
         if _STATE.get('_call') == call:
             _STATE.update(fields)
+
+
+def record_progress(call, progress):
+    if progress:
+        mark(call, **_progress_fields(progress))
+
+
+def _progress_fields(progress):
+    fields = {'generated': progress['value'], 'generation_max': progress['max']}
+    if progress.get('done', 0) > 0 and progress.get('elapsed', 0) > 0:
+        fields['generation_rate'] = progress['done'] / progress['elapsed']
+    return fields
 
 
 def finish_call(call, stage, raw=None):
@@ -79,7 +91,7 @@ def finish_clip(cfg, segment, stage, prompt=None):
         _STATE.update(active=False, stage=stage,
                       clip_elapsed_s=round(time.monotonic() - _STATE['_clip_started'], 1))
         if stage == 'done' and isinstance(prompt, str):
-            repair = segment.get('prompt_reference_repair', {})
+            repair = segment.get('prompt_reference_repair') or {}
             if repair.get('status') == 'fallback':
                 _STATE['stage'] = 'fallback'
             _STATE['final_chars'] = len(prompt)
@@ -90,7 +102,7 @@ def finish_clip(cfg, segment, stage, prompt=None):
                 _STATE['rejections'] = len(segment['writer_rejections'])
             if isinstance(segment.get('commission_guard_warnings'), list):
                 _STATE['warnings'] = len(segment['commission_guard_warnings'])
-            if 'removed_spans' in segment.get('lyric_reference_cleanup', {}):
+            if 'removed_spans' in (segment.get('lyric_reference_cleanup') or {}):
                 _STATE['lyric_spans_removed'] = segment['lyric_reference_cleanup']['removed_spans']
         segment['director9b_telemetry'] = _public(_STATE)
 
@@ -114,10 +126,7 @@ def snapshot(live=None):
             progress = live.rewrite_snapshot(state['prompt_id'])
             if progress:
                 state['stage'] = 'writing'
-                state['generated'] = progress['value']
-                state['generation_max'] = progress['max']
-                if progress.get('done', 0) > 0 and progress.get('elapsed', 0) > 0:
-                    state['generation_rate'] = progress['done'] / progress['elapsed']
+                state.update(_progress_fields(progress))
     return dict(_public(state), started_at=state['started_at'])
 
 

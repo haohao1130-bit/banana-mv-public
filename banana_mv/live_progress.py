@@ -12,6 +12,7 @@ class LiveProgress:
         self._lock = threading.Lock()
         self._connection = "connecting"
         self._task = {}
+        self._rewrite_progress = None
         self._job_id = None
         self._nodes = {}
 
@@ -23,6 +24,7 @@ class LiveProgress:
             self._job_id = job_id
             self._nodes = {str(key): node.get("class_type", "") for key, node in graph.items()}
             self._task = {"prompt_id": prompt_id, "state": "queued"}
+            self._rewrite_progress = None
 
     def snapshot(self, job_id):
         with self._lock:
@@ -37,10 +39,14 @@ class LiveProgress:
                 info.update(done=done, elapsed=round(self._task["last_time"] - self._task["first_time"], 3))
             return info
 
-    def rewrite_snapshot(self, prompt_id):
+    def rewrite_snapshot(self, prompt_id, *, completed=False):
         """Progress only for this exact 9B call, never H3 or another job."""
         with self._lock:
             task = self._task
+            if completed:
+                if task.get('prompt_id') == prompt_id and self._rewrite_progress is not None:
+                    return dict(self._rewrite_progress)
+                return None
             if (self._connection != 'connected' or task.get('prompt_id') != prompt_id
                     or task.get('state') != 'running' or task.get('node') != 'TextGenerate'
                     or 'max' not in task):
@@ -68,6 +74,7 @@ class LiveProgress:
             if self._job_id == job_id:
                 self._job_id = None
                 self._task = {}
+                self._rewrite_progress = None
                 self._nodes = {}
 
     def _set_connection(self, state):
@@ -104,6 +111,12 @@ class LiveProgress:
                 if "first_value" not in task:
                     task.update(first_value=value, first_time=now)
                 task.update(value=value, max=maximum, last_time=now)
+                if task.get("node") == "TextGenerate":
+                    self._rewrite_progress = {
+                        'value': value, 'max': maximum,
+                        'done': value - task['first_value'],
+                        'elapsed': now - task['first_time'],
+                    }
             elif event == "execution_success":
                 task["state"] = "finished"
             elif event in ("execution_error", "execution_interrupted"):
