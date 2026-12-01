@@ -138,3 +138,127 @@ def prepare(cfg, req, segment, work, rewrite, cancelled=None):
         }
         return True
     raise SceneStateError(f'第 {segment["index"] + 1} 段 9B 細節稿失敗（已重試一次）：{error}')
+
+
+# V1 remains readable for previously approved and promoted projects. New
+# projects use the native Ref2VA writer, after the actual previous clip exists.
+NATIVE_VERSION = 2
+
+
+def native_mode(req):
+    return req.get('dual_director') is True and req.get('dual_director_version') == NATIVE_VERSION
+
+
+def native_config(cfg):
+    from banana_mv import services
+    result = dict(cfg)
+    result.pop('director35', None)
+    result.pop('_director35_server', None)
+    # The 35B UI thinking/budget must not leak into the 9B stage. Restore
+    # the same saved local rewriter settings as an ordinary non-thinking job.
+    result['rewriter'] = dict(services.load_config()['rewriter'], thinking=False)
+    result['free_after_rewrite'] = True
+    return result
+
+
+def native_segment(req, segment, originals, tail, cfg, rewrite, progress=None):
+    """Adapt a saved 35B slot to the existing native clip-writer contract."""
+    from banana_mv.shoot_plan import write_shoot_prompt
+    source = segment['director_plan']
+    # Keep the authoritative plan immutable for review, resume and retakes.
+    # The local event explicitly retains its camera plan and clip-local cuts.
+    from banana_mv.commission_guard import role_pictures
+    from banana_mv.continuity import reference_names
+    event = ('35B SHOOTING PLAN FOR THIS CLIP ONLY. Preserve the planned '
+             'shot count, order, cut times, visible cast, scene, action and vocal handoffs. '
+             'Implement these directions as one concise native H3 prompt; do not '
+             'append a paraphrase or replay an action. Only add useful physical '
+             'detail within the planned shot. Times are source-clip local; Python '
+             'adds any overlapping opening frames later. Do not add a separate '
+             'continuity shot. If the planned opening cuts to a new location, '
+             'honor that hard cut instead of carrying motion into a different scene.\n')
+    # Canonicalize role-first explicit bindings for the ordinary writer's
+    # name-based reference handling without modifying the saved shared setup.
+    fixed = whole_song._original_picture_tags(segment.get('fixed_reference_settings', ''), len(originals))
+    fixed = re.sub(r'(?m)^([ \t]*<Picture \d+>[ \t]*)[=＝][ \t]*(S[1-9]\d*)[ \t]*[=＝][ \t]*([^：:\n=＝]+)(?=[:：]|$)',
+                   lambda m: m[1] + ' = ' + m[3].strip() + ' = ' + m[2], fixed)
+    names = reference_names(fixed)
+    roles = role_pictures(fixed)
+    if roles:
+        event += ('Role labels in the plan identify performers, not speech tags: ' +
+                  '; '.join(role + ' = ' + picture + ' (' +
+                            names.get(int(re.search(r'\d+', picture)[0]), role) + ')'
+                            for role, picture in roles.items()) + '.\n')
+    table = whole_song._cast_reference_table(fixed)
+    local_shots = [dict(shot, **{
+        key: re.sub(r'<Subject (\d+)>', r'S\1',
+                    whole_song._compile_shot_field(shot.get(key, ''), *table, len(originals)))
+        for key in ('bindings', 'visual')
+    }) for shot in source['shots']]
+    event += whole_song.shot_text(local_shots, include_bindings=True)
+    candidate = dict(segment, fixed_reference_settings=fixed,
+                     director_plan=dict(source, event=event, handoff_version=1))
+    local_req = dict(req, director_engine='9b', rewriter_thinking=False,
+                     lean_commission=True, story_plan=False,
+                     shared_setup=fixed or req.get('shared_setup', ''))
+    prompt = write_shoot_prompt(native_config(cfg), local_req, candidate,
+                                originals, tail, rewrite, progress)
+    # Copy only writer diagnostics/state, never the temporary adapter plan.
+    for key in ('director_mode', 'body_form', 'motion_frames_to_9b',
+                'withheld_pictures', 'commission_words', 'writer_rejections',
+                'commission_guard_warnings', 'commission_guard_errors',
+                'lyric_reference_cleanup', 'end_state', 'prompt_profile'):
+        if key in candidate:
+            segment[key] = candidate[key]
+        else:
+            segment.pop(key, None)
+    segment['prompt_profile'] = dict(segment.get('prompt_profile', {}),
+                                     source='dual_director_native_9b')
+    return prompt
+
+
+def finalize_native_shots(prompt, shots, overlap):
+    """Keep native 9B prose, but Python owns the saved 35B cut clock."""
+    from banana_mv.direction_contract import validate_h3_sections
+    from banana_mv.director_shoot import CLOCK
+    validate_h3_sections(prompt)
+    start = re.search(r'(?m)^\s*detailed_description\s*:', prompt).end()
+    stop = re.search(r'(?m)^\s*overall_soundscape\s*:', prompt[start:]).start() + start
+    body = prompt[start:stop].strip()
+    labels = list(re.finditer(r'\[Shot\s+(\d+)\]', body, re.I))
+    if not labels and len(shots) == 1 and body:
+        style, visuals = '', [body]
+    else:
+        if len(labels) != len(shots) or [int(m[1]) for m in labels] != list(range(1, len(shots)+1)):
+            raise SceneStateError(f'9B must keep all {len(shots)} planned shots in order, without additional cuts.')
+        style = body[:labels[0].start()].strip()
+        visuals = []
+        for i, mark in enumerate(labels):
+            text = body[mark.end():labels[i+1].start() if i+1 < len(labels) else len(body)].strip()
+            if clock := CLOCK.match(text):
+                text = text[clock.end():].strip()
+            if not text or re.match(r'^At\s+\d', text, re.I):
+                raise SceneStateError(f'9B shot {i+1} has empty prose or an invalid cut clock.')
+            visuals.append(text)
+    # Only the native writer's visual prose survives; no copy of 35B or V1
+    # detail prose is appended. Exact planned frames and overlap are mechanical.
+    rows = [dict(shot, visual=visual, bindings='') for shot, visual in zip(shots, visuals)]
+    compiled = whole_song.shot_text(rows, overlap)
+    return prompt[:start] + '\n' + (style + '\n' if style else '') + compiled + '\n\n' + prompt[stop:].lstrip()
+
+
+def upgrade_unapproved(job):
+    """Resume unfinished V1 work with V2; never mutate an approved recipe."""
+    req = job['request']
+    if (not req.get('dual_director') or native_mode(req) or
+            req.get('prompt_source_job') or req.get('plan_review') or
+            job.get('plan_approved')):
+        return False
+    req.update(dual_director_version=NATIVE_VERSION, lean_commission=True)
+    job.pop('dual_director_progress', None)
+    for seg in job['segments']:
+        if 'dual_director_cache' in seg:
+            seg['legacy_dual_director_cache'] = seg.pop('dual_director_cache')
+        if seg.get('status') != 'done':
+            seg['refresh_prompt'] = True
+    return True

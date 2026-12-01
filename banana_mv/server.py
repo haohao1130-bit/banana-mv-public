@@ -300,6 +300,10 @@ def local_prompt(cfg, req, segment, original, tail, *, scene_input=None, event_c
         source = 'whole_song_slots' if req.get('whole_song_director') else 'whole_song_director'
         if req.get('dual_director'):
             from banana_mv import dual_director
+            if dual_director.native_mode(req):
+                originals = original if isinstance(original, list) else [original]
+                return dual_director.native_segment(req, segment, originals, tail, cfg,
+                                                    backend.rewrite_local, progress)
             row = dual_director.cached_row(req, segment)
             source = 'dual_director_35b_9b'
             segment['prompt_profile'] = {'source':source, 'writer_calls':0, 'contract_check_calls':0,
@@ -722,10 +726,12 @@ def worker(job, cfg, original, song, drive):
             if direct_script or job['request'].get('plan_review'):
                 job['plan_preview_setup']=plan.get('shared_setup','')
             job['status']='running'; write_state(job)
-        # The song_session above is closed before any 9B request. Preserve the
-        # 35B plan and persist independent detail commissions before H3 or review.
-        if job['request'].get('dual_director') and not job['request'].get('prompt_source_job'):
-            from banana_mv import dual_director
+        # V1 projects retain their old approved detail cache. V2 waits until
+        # each clip is filmed so the native writer sees actual continuity frames.
+        from banana_mv import dual_director
+        native_dual = dual_director.native_mode(job['request'])
+        if (job['request'].get('dual_director') and not native_dual
+                and not job['request'].get('prompt_source_job')):
             if not approved_review:
                 job['status'] = 'planning_story'
                 for seg in job['segments']:
@@ -805,12 +811,12 @@ def worker(job, cfg, original, song, drive):
                         guide_files.append(filename)
             if overlap:
                 seg['handoff_overlap_frames'] = overlap
-            seg['status']='preparing' if job['request'].get('director_schema') in (4,whole_song.VERSION,whole_song.DIRECT_SCRIPT) else 'rewriting'; write_state(job)
+            seg['status']='preparing' if (job['request'].get('director_schema') in (4,whole_song.VERSION,whole_song.DIRECT_SCRIPT) and not native_dual) else 'rewriting'; write_state(job)
             saved = takes.existing_file(job,i,seg.get('selected_take','original'),'prompt.txt')
             state_replanned=False
             state_in=clip_input(ledger,seg) if ledger is not None else None
             record=cached_clip(work,ledger,seg) if ledger is not None else None
-            if job['request'].get('lean_commission') and i:
+            if (job['request'].get('lean_commission') or native_dual) and i:
                 # 把上一段 9B 寫的 END_STATE（姿勢、動作方向、鏡頭運動）交給這一段。
                 seg['previous_end_state']=job['segments'][i-1].get('end_state')
                 # 末五幀：9B 也看完整的 F-4…F-0，親眼看 H3 實際拍出的動作方向。
@@ -848,6 +854,15 @@ def worker(job, cfg, original, song, drive):
             if job['request'].get('prompt_source_job'):
                 # 定稿重拍：沿用草稿那份已確認的提示詞，不再叫 9B 重寫。
                 prompt=draft_prompt(job['request']['prompt_source_job'],i,len(original)+int(bool(tail)))
+            elif native_dual:
+                # Reuse an existing V2 prompt only when its opening lineage is
+                # unchanged. Never reuse a V1 appended-detail prompt.
+                if (job.get('resuming') and saved.is_file() and not seg.get('refresh_prompt')
+                        and seg.get('prompt_profile', {}).get('source') == 'dual_director_native_9b'):
+                    from banana_mv.core import normalize_mv_prompt
+                    prompt=normalize_mv_prompt(saved.read_text(encoding='utf-8'),len(original)+int(bool(tail)))
+                else:
+                    prompt=local_prompt(cfg,job['request'],seg,original,tail,progress=rewrite_progress)
             elif whole_song_plan or direct_script:
                 prompt=local_prompt(cfg,job['request'],seg,original,tail)
             elif ledger is not None and record is not None and job.get('resuming'):
@@ -871,6 +886,8 @@ def worker(job, cfg, original, song, drive):
                 raise RuntimeError('提示詞改寫回傳空白，請關閉改寫或檢查本地模型。')
             seg['prompt']=prompt
             (work/f'{i:02d}_prompt_v1.txt').write_text(prompt,encoding='utf-8')
+            if native_dual:
+                seg.pop('refresh_prompt',None)
             if state_replanned:
                 seg.pop('prompt_id',None)
                 seg.pop('scene_state_prompt_sha256',None)
@@ -1080,6 +1097,9 @@ def start(req):
         if backend.PORT != 8193 or not req.get('rewrite', True) or req.get('direct_script'):
             raise ValueError('雙導演僅支援 5070 本機自動導演。')
         req.update(whole_song_director=True, director_engine='35b', rewriter_thinking=True)
+        if not req.get('prompt_source_job'):
+            from banana_mv.dual_director import NATIVE_VERSION
+            req.update(dual_director_version=NATIVE_VERSION, lean_commission=True)
     req = route_director(req)
     if dual and req.get('director_engine') != '35b':
         raise ValueError('雙導演需要可用的35B，不會自動降級為9B。')
@@ -1192,7 +1212,7 @@ def start(req):
             for old, new in zip(source['segments'], plan):
                 for key in ('director_plan', 'fixed_reference_settings', 'direction_ending_contract'):
                     new[key] = old[key]
-                if dual:
+                if dual and 'dual_director_cache' in old:
                     new['dual_director_cache'] = copy.deepcopy(old['dual_director_cache'])
     if vocal and abs(source_audio_duration(drive)-seconds)>1/FPS:
         raise ValueError('人聲與原曲長度不一致；請輸出同起點、保留前後靜音的人聲。')
@@ -1227,8 +1247,9 @@ def start(req):
         graph.update(build_workflow(images_comfy, 'preflight.wav', *size, plan[0]['model_frames'], '', seed, **options))
     preflight(cfg, graph)
     if dual and not source_plan:
-        from banana_mv.dual_director import nine_config
-        preflight(nine_config(cfg), {'encoder':{'class_type':'CLIPLoader','inputs':{'clip_name':cfg['rewriter']['model']}},
+        from banana_mv.dual_director import native_config, native_mode, nine_config
+        nine = native_config(cfg) if native_mode(req) else nine_config(cfg)
+        preflight(nine, {'encoder':{'class_type':'CLIPLoader','inputs':{'clip_name':nine['rewriter']['model']}},
                                     'generate':{'class_type':'TextGenerate','inputs':{}}})
     if req['director_schema'] == whole_song.VERSION and cfg.get('director35') is None and not req['plan_review'] and not source_plan:
         preflight(cfg, {'encoder':{'class_type':'CLIPLoader','inputs':{'clip_name':cfg['rewriter']['model']}},
@@ -1281,7 +1302,7 @@ def plan_revision(job):
                          'segments':[{k:s.get(k) for k in ('index','start','seconds','frames',
                                       'model_frames','director_plan','direction_ending_contract') +
                                      (('fixed_reference_settings',) if 'fixed_reference_settings' in s else ()) +
-                                     (('dual_director_cache',) if job['request'].get('dual_director') else ()) +
+                                     (('dual_director_cache',) if job['request'].get('dual_director') and job['request'].get('dual_director_version') != 2 else ()) +
                                      (('audio_evidence',) if job['request'].get('music_structure') else ())}
                                      for s in job['segments']]})
 
@@ -1561,6 +1582,8 @@ def resume(job_id,rewrite_retries=None):
         if retries is not None:job['request']['rewrite_retries']=retries
         if job['status'] not in ('error','cancelled','interrupted'):
             raise ValueError('這個專案沒有待續跑的失敗或中斷工作。')
+        from banana_mv.dual_director import upgrade_unapproved
+        upgrade_unapproved(job)
         req = job['request']
         saved_full_plan = req.get('whole_song_director') and all(
             s.get('director_plan', {}).get('shots') for s in job['segments'])
