@@ -153,7 +153,10 @@ class DualDirectorTests(TestCase):
             req['srt_cues'] = [{'start': 5.5, 'end': 6.5, 'text': '[S1] test lyric'}]
             self.seg.update(index=1, start=5, song_seconds=10, segment_count=2,
                             motion_frames=[], previous_end_state='motion: leaning forward')
-            self.seg['fixed_reference_settings'] = '<Picture 1> = S1 = Lead\n<Picture 2> = S2 = Dancer'
+            self.seg['fixed_reference_settings'] = (
+                'subject_definitions:\nUse stable identities.\nsummary:\n'
+                '<Picture 1> = S1 = Lead\n<Picture 2> = S2 = Dancer\n'
+                'retention_analysis:\nPreserve the original song.\ndetailed_description:')
             for i in range(4):
                 path = root / f'motion{i}.png'
                 Image.new('RGB', (8, 8)).save(path)
@@ -175,6 +178,9 @@ class DualDirectorTests(TestCase):
             self.assertIn('OFFICIAL_NATIVE_GUIDE_MARKER', system)
             self.assertEqual(sum(k == 'image' for k, _ in parts), 7)
             self.assertIn('S1 = <Picture 2> (Lead)', parts[0][1])
+            self.assertIn('Preserve the original song.', parts[0][1])
+            self.assertNotIn('subject_definitions:', parts[0][1])
+            self.assertNotIn('detailed_description:', parts[0][1])
             self.assertIn('S1 pivots', parts[0][1])
             self.assertNotIn('FUTURE_STORY_MARKER', parts[0][1])
             self.assertIn('[Shot 2] At 00:00.208, Native first action.', prompt)

@@ -179,7 +179,8 @@ def native_segment(req, segment, originals, tail, cfg, rewrite, progress=None):
              'honor that hard cut instead of carrying motion into a different scene.\n')
     # Canonicalize role-first explicit bindings for the ordinary writer's
     # name-based reference handling without modifying the saved shared setup.
-    fixed = whole_song._original_picture_tags(segment.get('fixed_reference_settings', ''), len(originals))
+    fixed = whole_song._original_picture_tags(
+        whole_song.flatten_setup_headings(segment.get('fixed_reference_settings', '')), len(originals))
     fixed = re.sub(r'(?m)^([ \t]*<Picture \d+>[ \t]*)[=＝][ \t]*(S[1-9]\d*)[ \t]*[=＝][ \t]*([^：:\n=＝]+)(?=[:：]|$)',
                    lambda m: m[1] + ' = ' + m[3].strip() + ' = ' + m[2], fixed)
     names = reference_names(fixed)

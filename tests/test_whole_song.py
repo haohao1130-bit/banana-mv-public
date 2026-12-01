@@ -73,6 +73,32 @@ class WholeSongTests(TestCase):
         self.assertIn('[Shot 2] At 00:02.000, Close-up of <Subject 3>.', prompt)
         self.assertNotIn('one physical instance', whole_song.h3_prompt({}, segment, 5, False))
 
+    def test_pasted_partial_native_setup_compiles_without_duplicate_sections(self):
+        from banana_mv.direction_contract import validate_h3_sections
+        setup = ('subject_definitions:\n<Subject 1> — S1（蕉大師）: <Picture 1>.\n'
+                 'summary:\n【共同設定】\n<Picture 1>＝S1＝蕉大師：黑金長袍。\n'
+                 '<Picture 2>＝S2＝小語：白金髮飾。\n'
+                 'retention_analysis:\nPreserve the supplied audio.\n'
+                 'detailed_description:')
+        segment = {'start': 15, 'seconds': 15, 'handoff_overlap_frames': 5,
+                   'fixed_reference_settings': setup,
+                   'director_plan': {'event': 'S1 sings.', 'shots': [
+                       {'frame': 0, 'bindings': 'S1', 'visual': 'S1 sings.'}]}}
+        saved = json.dumps(segment, ensure_ascii=False)
+        for tail in (False, True):
+            for compile_prompt in (whole_song.h3_prompt, whole_song.direct_script_prompt):
+                with self.subTest(tail=tail, route=compile_prompt.__name__):
+                    prompt = compile_prompt({'whole_song_director': True}, segment, 2, tail)
+                    validate_h3_sections(prompt)
+                    self.assertIn('黑金長袍。', prompt)
+                    self.assertIn('白金髮飾。', prompt)
+                    self.assertIn('Preserve the supplied audio.', prompt)
+                    self.assertEqual(json.dumps(segment, ensure_ascii=False), saved)
+                    self.assertEqual(prompt.count('\nsummary:'), 1)
+        self.assertEqual(whole_song.flatten_setup_headings('普通共同設定'), '普通共同設定')
+        self.assertEqual(whole_song.flatten_setup_headings(whole_song.flatten_setup_headings(setup)),
+                         whole_song.flatten_setup_headings(setup))
+
     def test_whole_song_compiles_five_cast_rows_after_handoff(self):
         names = ('蕉大師', '蕉彌', '西索', '酷洛洛', '小語')
         setup = '\n'.join(f'<Picture {i}> = S{i} = {name}'

@@ -292,9 +292,20 @@ def shot_text(shots, overlap=0, *, include_bindings=False):
     return '\n'.join(lines)
 
 
+def flatten_setup_headings(setup):
+    """Keep pasted native prompt content without nesting its reserved headings.
+
+    A reused Ref2VA prompt (including a partial envelope ending just before
+    the shots) is valid source material. Rename only its header tokens on a
+    compilation copy; never change the author setup or checkpoint fingerprint.
+    """
+    headings = r'(?m)^([ \t]*)(' + '|'.join(H3_SECTIONS) + r')[ \t]*:'
+    return re.sub(headings, lambda m: m[1] + '【' + m[2].replace('_', ' ').title() + '】', setup)
+
+
 def direct_script_prompt(req, segment, picture_count, tail):
     """Package just this authored interval for H3 without invoking 9B."""
-    setup = segment.get('fixed_reference_settings', '')
+    setup = flatten_setup_headings(segment.get('fixed_reference_settings', ''))
     event = segment['director_plan']['event']
     audio = '<Audio 1>: fully_copy. Preserve the supplied source track and its timing.'
     values = [
@@ -421,7 +432,7 @@ def _subject_definitions(setup, table=None):
 def h3_prompt(req, segment, picture_count, tail):
     row = segment['director_plan']
     overlap = segment.get('handoff_overlap_frames', 0) if tail else 0
-    setup = segment.get('fixed_reference_settings', '')
+    setup = flatten_setup_headings(segment.get('fixed_reference_settings', ''))
     audio = '<Audio 1>: fully_copy. Preserve the supplied source track and its timing.'
     definitions = 'Apply the original-picture bindings and current appearance stated in each shot.'
     shots = row['shots']
