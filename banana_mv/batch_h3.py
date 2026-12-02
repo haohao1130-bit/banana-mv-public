@@ -90,7 +90,11 @@ def prewrite_all_h3_prompts(
                 prompt = dual_director.native_segment(
                     req, seg, original, has_tail, cfg, rewrite, progress=progress,
                 )
+            except InterruptedError:
+                raise
             except (ValueError, RuntimeError, OSError, SceneStateError) as err:
+                if cancelled and cancelled():
+                    raise InterruptedError('已停止 27B 批次預寫 H3 提示詞。') from err
                 seg['_deferred_9b_reason'] = str(err)[:400]
                 deferred_9b.append(seg)
                 continue

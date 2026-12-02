@@ -841,6 +841,8 @@ def worker(job, cfg, original, song, drive):
                     write_state=write_state, cancelled=lambda: job['id'] in CANCEL, progress=rewrite_progress,
                 )
                 job['_deferred_9b_segments'] = [s['index'] for s in deferred_9b]
+        if job['id'] in CANCEL:
+            job['status']='cancelled'; write_state(job); return
         deferred_indices = set(job.pop('_deferred_9b_segments', []) or [])
         if deferred_indices:
             for seg in job['segments']:
