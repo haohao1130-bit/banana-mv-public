@@ -629,7 +629,7 @@ function renderDirectorPlan(j){
   const up=upstreamTag(r);
   const label=r.single_director_27b?'Bonsai 27B 一條龍':r.dual_director?`${up}＋9B`:r.director_engine==='bonsai-27b'?'Bonsai 27B':r.director_engine==='35b'?'35B':'9B';
   $('director-summary').textContent=j.director_plan?.status==='ready'
-   ?label+(r.dual_director_version===2?`：${up} 規劃完成，9B 逐段寫稿`:' 全曲導演：各段鏡位已定稿')
+   ?label+(r.single_director_27b?'：分鏡完成，27B 逐段寫 H3 全咒':r.dual_director_version===2?`：${up} 規劃完成，9B 逐段寫稿`:' 全曲導演：各段鏡位已定稿')
    :(j.status==='error'&&!j.whole_song_progress?.outline_ready?label+' 全曲導演：大綱未完成':wholeSongActivity(j));
   return;
  }
@@ -797,8 +797,8 @@ function renderProgress(j){
  const segments=j.segments||[],total=segments.length;
  const active=j.continuation_generation;
  const branch=j.retake?.branch?.mode==='cascade'&&active;
- const stages={preparing:'裁切音訊',rewriting:'9B 當段自動導演',generating:'影片採樣'};
- const branchStages={preparing:'準備當段素材',rewriting:j.request?.whole_song_director?'讀取全曲已定稿鏡位':'9B 重新編寫當段丹方',generating:'H3 影片生成'};
+ const stages={preparing:'裁切音訊',rewriting:j.request?.single_director_27b?'27B 當段寫 H3 全咒':'9B 當段自動導演',generating:'影片採樣'};
+ const branchStages={preparing:'準備當段素材',rewriting:j.request?.single_director_27b?'27B 逐段寫 H3 全咒':j.request?.whole_song_director?'讀取全曲已定稿鏡位':'9B 重新編寫當段丹方',generating:'H3 影片生成'};
  const ended=['done','error','cancelled','interrupted','plan_ready'].includes(j.status);
  const pendingRestart=j.continuation_restart;
  renderComfyProgress(ended?null:j.comfy_progress);
