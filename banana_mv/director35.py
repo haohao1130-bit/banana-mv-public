@@ -732,4 +732,4 @@ def _request(cfg, system, parts, job_id, stopped, runtime):
                                      and isinstance(e.reason, OSError)))
             if isinstance(e, DraftStreamInterrupted) or connection_failed:
                 raise DraftStreamInterrupted(f'{e}；紀錄 {run}') from e
-        raise RuntimeError(f'{label} 導演失敗（未切回9B）：'+str(e)+'；紀錄 '+str(run)) from e
+        raise RuntimeError(f'{label} 導演失敗：'+str(e)+'；紀錄 '+str(run)) from e

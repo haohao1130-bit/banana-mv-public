@@ -37,6 +37,9 @@ FORBIDDEN = re.compile(
 
 def nine_config(cfg):
     """Never let a saved 35B config select 35B for the second director."""
+    from banana_mv import services
+    if services.PORT == 8193 and (cfg.get('director35') or {}).get('engine') == 'bonsai-27b':
+        return cfg
     result = dict(cfg)
     result.pop('director35', None)
     result.pop('_director35_server', None)
@@ -161,6 +164,8 @@ def native_mode(req):
 
 def native_config(cfg):
     from banana_mv import services
+    if services.PORT == 8193 and (cfg.get('director35') or {}).get('engine') == 'bonsai-27b':
+        return cfg
     result = dict(cfg)
     result.pop('director35', None)
     result.pop('_director35_server', None)
@@ -262,7 +267,7 @@ def native_segment(req, segment, originals, tail, cfg, rewrite, progress=None, c
         from banana_mv import services
         if (cancelled and cancelled()) or (getattr(services, '_REWRITE_STOP', None) and services._REWRITE_STOP.is_set()):
             raise InterruptedError('已停止 27B 寫稿。') from original_error
-        if not single_27b:
+        if not single_27b or services.PORT == 8193:
             raise
         # 9B is a bounded backup, never an additional successful-path director.
         backup_req = dict(local_req, director_engine='9b', rewriter_thinking=False)

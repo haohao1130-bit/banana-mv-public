@@ -173,7 +173,7 @@ def clear_progress(job_id):
 
 def preflight(cfg, graph):
     # Only remove the 9B-specific preflight pair, never H3 CLIPLoader nodes.
-    if cfg.get('director35') is not None and graph.get('encoder',{}).get('class_type') == 'CLIPLoader' and graph.get('generate',{}).get('class_type') == 'TextGenerate':
+    if (backend.PORT == 8193 or cfg.get('director35') is not None) and graph.get('encoder',{}).get('class_type') == 'CLIPLoader' and graph.get('generate',{}).get('class_type') == 'TextGenerate':
         graph = {key: node for key,node in graph.items() if key not in ('encoder','generate')}
         if not graph:
             return
@@ -853,6 +853,13 @@ def worker(job, cfg, original, song, drive):
         if job['id'] in CANCEL:
             job['status']='cancelled'; write_state(job); return
         deferred_indices = set(job.pop('_deferred_9b_segments', []) or [])
+        if deferred_indices and backend.PORT == 8193:
+            failed = [s for s in job['segments'] if s['index'] in deferred_indices]
+            reasons = '；'.join(
+                f"第 {s['index'] + 1} 段：{s.get('_deferred_9b_reason', '未交稿')}"
+                for s in failed
+            )
+            raise ValueError(f'Bonsai 27B 寫稿失敗，已存稿可在續跑時沿用。{reasons}')
         if deferred_indices:
             for seg in job['segments']:
                 if seg['index'] not in deferred_indices:
@@ -1212,6 +1219,12 @@ def route_director(req):
     becomes 9B; req['director_route'] records why for the issue log and UI.
     Bonsai 27B errors stay visible unless thinking is off, avoiding silent A/B drift.
     """
+    if backend.PORT == 8193:
+        if req.get('rewrite', True) and not req.get('direct_script') and not req.get('prompt_source_job'):
+            from banana_mv import director35
+            director35.preflight('bonsai-27b')
+            req.update(director_engine='bonsai-27b')
+        return req
     engine = req.get('director_engine')
     if (engine not in ('35b', 'bonsai-27b') or req.get('prompt_source_job')
             or not req.get('rewrite', True) or req.get('direct_script')):
@@ -1246,8 +1259,7 @@ def start(req):
     # New 5070 jobs use one Bonsai 27B for both whole-song planning and the
     # per-clip H3 writer. Historical jobs carry no opt-in flag and retain V2.
     if (backend.PORT == 8193 and req.get('rewrite', True)
-            and not req.get('direct_script') and not req.get('prompt_source_job')
-            and req.get('director_engine', 'bonsai-27b') != '9b'):
+            and not req.get('direct_script') and not req.get('prompt_source_job')):
         req.update(director_engine='bonsai-27b', rewriter_thinking=True,
                    whole_song_director=True, dual_director=True,
                    single_director_27b=True)
@@ -1807,9 +1819,11 @@ class Handler(WebHandler):
             return self.send_json({'available': bool(launcher('film', backend.PORT)),
                                    'busy': GPU_LOCK.locked()})
         url = urllib.parse.urlparse(self.path)
-        if url.path == '/banana35b' or url.path.startswith('/banana35b/'):
+        if url.path == '/banana35b/capability':
             from banana_mv import lab35_bridge
             return lab35_bridge.get(self, url.path, backend)
+        if url.path == '/banana35b' or url.path.startswith('/banana35b/'):
+            return self.send_error(404)
         if url.path in ('/','/mv'):
             return self.send_file(WEB/'index.html')
         if url.path=='/clip_review.js':
@@ -1960,8 +1974,7 @@ class Handler(WebHandler):
             return switch(self, 'film', backend, GPU_LOCK)
         path=urllib.parse.urlparse(self.path).path
         if path.startswith('/banana35b/'):
-            from banana_mv import lab35_bridge
-            return lab35_bridge.post(self, path, backend, GPU_LOCK, RESTART_LOCK, RESTART_REQUEST)
+            return self.send_error(404)
         try:
             if path=='/api/mv/restart':
                 result = request_desktop_restart(self, self.body_json())

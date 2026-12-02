@@ -49,6 +49,8 @@ def load_config():
 def project_config(request):
     """Apply a project's 9B options to this invocation's local config."""
     cfg = load_config()
+    if PORT == 8193 and request.get('director_engine') == '35b':
+        request = {**request, 'director_engine': 'bonsai-27b'}
     if request.get('director_engine', '9b') != '9b' and request.get('rewrite',True) and not request.get('direct_script'):
         from banana_mv import director35
         opts = director35.options(request)
@@ -274,6 +276,11 @@ def _after_thinking(text):
 
 def rewrite_local(cfg, system, parts, job_id):
     global _REWRITE_STOP
+    if PORT == 8193 and (cfg.get('director35') or {}).get('engine') != 'bonsai-27b':
+        from banana_mv import director35
+        director35.preflight('bonsai-27b')
+        options = director35.options({'director_engine': 'bonsai-27b', 'rewriter_thinking': True})
+        cfg = dict(cfg, director35=options, rewriter=dict(cfg['rewriter'], thinking=True))
     runtime = cfg.get('_director35_server')
     stopped = runtime.stopped if runtime else threading.Event()
     with _REWRITE_PROMPT_LOCK:

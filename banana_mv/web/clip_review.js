@@ -38,12 +38,12 @@ function updateClipActions(){
   $('clip-review-help').textContent=frozen
     ?'可直接修改這段 H3 稿回爐。接續模式從新版尾幀沿用全曲已定稿的後續鏡位。'
     :continuous
-    ?'停爐後改稿回爐：拍好會自動正式採用，9B 從新版尾幀寫下一段，寫完直接交給 H3 開拍。也可從版本選單改選舊版再按「確定使用此丹續拍」。'
-    :'每段可重配 9B 丹方或貼完整 H3 提示詞回爐。獨立與舊模式可批次選丹、確認凝丹。';
+    ?'停爐後改稿回爐：拍好會自動正式採用，導演 從新版尾幀寫下一段，寫完直接交給 H3 開拍。也可從版本選單改選舊版再按「確定使用此丹續拍」。'
+    :'每段可重配 導演 丹方或貼完整 H3 提示詞回爐。獨立與舊模式可批次選丹、確認凝丹。';
   $('clip-chain-note').textContent=frozen&&continuous
     ?'採用新版後，後續段落會沿用全曲稿，從新版尾幀重新拍攝。'
     :continuous
-    ?'同一條時間線：選用新版後，必須從下一段重寫 9B 並接拍；不支援只換一段保留後續。'
+    ?'同一條時間線：選用新版後，必須從下一段重寫 導演 並接拍；不支援只換一段保留後續。'
     :'末幀接續：若保留舊後續，請檢查相鄰畫面是否一致。';
   for(const row of clipView.rows.values()){
     const obsolete=obsoleteSuccessor(row.index);
@@ -87,8 +87,8 @@ function updateClipActions(){
     row.branchCascade.hidden=!cascadeReady||obsolete||!chain||(!continuous&&!hasNext);
     row.branchCascade.disabled=!clipIdle()||!cascadeReady||obsolete||!chain||(!continuous&&!hasNext);
     row.branchCascade.textContent=continuous
-      ?(hasNext?`從本段尾幀續拍第 ${row.index+2} 段${frozen?'（沿用全曲稿）':'（9B 重寫）'}`:'合成正式新版全片')
-      :'從新版尾幀重拍後續（9B 重寫）';
+      ?(hasNext?`從本段尾幀續拍第 ${row.index+2} 段${frozen?'（沿用全曲稿）':'（導演 重寫）'}`:'合成正式新版全片')
+      :'從新版尾幀重拍後續（導演 重寫）';
     row.rewriteButton.hidden=frozen;
     row.rewriteButton.disabled=frozen||!clipIdle()||obsolete||!row.segment.director_plan
       ||row.segment.prompt_rewrite?.status==='running';
@@ -97,7 +97,7 @@ function updateClipActions(){
     row.renderButton.textContent=autoResume?'依此提示詞回爐並自動續跑'
       :adoptAfterRetake(row.index)?(hasNext?'依此提示詞回爐，拍好自動採用並續拍':'依此提示詞回爐，拍好自動合成全片')
       :'依此提示詞回爐這一段';
-    // 9B 重配中不准回爐：避免拿舊稿誤觸生成，等新丹方寫好再按。
+    // 導演 重配中不准回爐：避免拿舊稿誤觸生成，等新丹方寫好再按。
     row.renderButton.disabled=!clipIdle()||obsolete
       ||row.segment.prompt_rewrite?.status==='running'
       ||(!row.segment.preview&&!firstRender)||!row.promptEditor.value.trim();
@@ -141,7 +141,7 @@ function renderClipPreviews(job){
       const use=document.createElement('button');use.type='button';use.className='secondary';use.textContent='選用此丹';
       const branchBar=document.createElement('div');branchBar.className='dan-toolbar';
       const branchOnly=document.createElement('button');branchOnly.type='button';branchOnly.className='secondary';branchOnly.textContent='僅改這段，保留後續';
-      const branchCascade=document.createElement('button');branchCascade.type='button';branchCascade.textContent='從新版尾幀重拍後續（9B 重寫）';
+      const branchCascade=document.createElement('button');branchCascade.type='button';branchCascade.textContent='從新版尾幀重拍後續（導演 重寫）';
       const note=document.createElement('p');note.className='muted';
       // 單顆升 2K：只升這段選中的版本，配原曲同一段，下載直接拿去剪。
       const upscaleBar=document.createElement('div');upscaleBar.className='dan-toolbar';
@@ -149,14 +149,14 @@ function renderClipPreviews(job){
       const upscaleLink=document.createElement('a');upscaleLink.textContent=`下載第 ${i+1} 段 2K ↓`;upscaleLink.download='';upscaleLink.hidden=true;
       const upscaleNote=document.createElement('p');upscaleNote.className='muted';upscaleNote.hidden=true;
       upscaleBar.append(upscale,upscaleLink);
-      const branchHint=document.createElement('p');branchHint.className='muted';branchHint.hidden=true;branchHint.textContent='回爐本段→正式採用→從本段尾幀重寫 9B 並續拍；後續舊版不參與新成片。';
+      const branchHint=document.createElement('p');branchHint.className='muted';branchHint.hidden=true;branchHint.textContent='回爐本段→正式採用→從本段尾幀重寫 導演 並續拍；後續舊版不參與新成片。';
       branchBar.append(branchOnly,branchCascade);
       version.append(select,use);card.append(title,label,video,version,upscaleBar,upscaleNote,branchBar,branchHint,note);$('clip-list').append(card);
       const fixLabel=document.createElement('label');fixLabel.textContent='局部修改建議（選填）';
       const correction=document.createElement('textarea');correction.rows=3;correction.maxLength=3000;
       correction.setAttribute('aria-label',`第 ${i+1} 顆丹藥的局部修改建議`);
       correction.placeholder='例如：表情更憤怒；增加手部操作特寫；保留事件，只改這段拍法。';
-      const help=document.createElement('p');help.className='muted';help.hidden=true;help.textContent='以已選用的待採用版修改；未選則用目前成片版。留空只換 Seed。填寫後勾選此段，9B 只修這段原稿。';
+      const help=document.createElement('p');help.className='muted';help.hidden=true;help.textContent='以已選用的待採用版修改；未選則用目前成片版。留空只換 Seed。填寫後勾選此段，導演 只修這段原稿。';
       try{correction.value=JSON.parse(localStorage.getItem('banana_mv_clip_fixes:'+job.id)||'{}')[i]||'';}catch{}
       correction.oninput=()=>{try{const key='banana_mv_clip_fixes:'+job.id;const saved=JSON.parse(localStorage.getItem(key)||'{}');saved[i]=correction.value;localStorage.setItem(key,JSON.stringify(saved));}catch{}};
       fixLabel.append(correction);card.append(fixLabel,help);
@@ -167,7 +167,7 @@ function renderClipPreviews(job){
       promptEditor.placeholder='原本的 H3 六段式提示詞，或自行貼入完整新稿。';
       const promptInfo=document.createElement('p');promptInfo.className='muted';promptInfo.textContent='只改提示詞不會自動生成；確認後再按本段回爐。';
       const buttons=document.createElement('div');buttons.className='dan-toolbar';
-      const rewriteButton=document.createElement('button');rewriteButton.type='button';rewriteButton.className='secondary';rewriteButton.textContent='重配丹方（9B 重寫）';
+      const rewriteButton=document.createElement('button');rewriteButton.type='button';rewriteButton.className='secondary';rewriteButton.textContent='重配丹方（導演 重寫）';
       const renderButton=document.createElement('button');renderButton.type='button';renderButton.textContent='依此提示詞回爐這一段';
       buttons.append(rewriteButton,renderButton);promptLabel.append(promptEditor);
       // 提示詞預設收起，要改再點開；按鈕留在外面隨時可按。
@@ -222,11 +222,11 @@ function renderClipPreviews(job){
       row.loadedVersion=draft.version||null;row.editorLoaded=true;
     }
     const promptInfo=obsolete?'這是舊時間線丹方／影片，僅供查看。請先從正式採用新版尾幀續拍。':
-      draft.status==='running'?'9B 正在重配這一段丹方；目前文字與舊影片仍保留。':
-      draft.status==='ready'?`9B 新丹方 V${draft.version} 已完成${draft.previous_take?' · 上段來源 Take：'+draft.previous_take:''}；可手動修改，再按「依此提示詞回爐」。`:
-      draft.status==='error'?`9B 重配失敗：${draft.error}。可直接貼稿，不影響舊片。`:
+      draft.status==='running'?'導演 正在重配這一段丹方；目前文字與舊影片仍保留。':
+      draft.status==='ready'?`導演 新丹方 V${draft.version} 已完成${draft.previous_take?' · 上段來源 Take：'+draft.previous_take:''}；可手動修改，再按「依此提示詞回爐」。`:
+      draft.status==='error'?`導演 重配失敗：${draft.error}。可直接貼稿，不影響舊片。`:
       job.request?.whole_song_director?'這段使用全曲已定稿的鏡位。可貼入修改後的 H3 提示詞，再按回爐。':
-      '可用 9B 重寫，或直接貼入你自己的 H3 提示詞；按回爐才會生新片。';
+      '可用 導演 重寫，或直接貼入你自己的 H3 提示詞；按回爐才會生新片。';
     if(row.promptInfo.textContent!==promptInfo)row.promptInfo.textContent=promptInfo;
     const ready=(segment.takes||[]).filter(t=>t.status==='ready');
     const signature=ready.map(t=>t.id+':'+(t.id===segment.selected_take)+':'+(t.id===desired)).join('|');
@@ -270,16 +270,16 @@ function renderClipPreviews(job){
     frozen&&restart&&clipIdle()?
     `第 ${restart.index+1} 段已正式採用，從新版尾幀依全曲稿續拍後續段落。`:
     continuous&&restart&&clipIdle()?
-    `第 ${restart.index+1} 段新版已正式採用；後面全部是舊時間線。按本段「從本段尾幀續拍第 ${restart.from_index+1} 段」，9B 會重新寫下一段丹方。`:
+    `第 ${restart.index+1} 段新版已正式採用；後面全部是舊時間線。按本段「從本段尾幀續拍第 ${restart.from_index+1} 段」，導演 會重新寫下一段丹方。`:
     restart&&clipIdle()?
-    `已正式採用第 ${restart.index+1} 段新版；按本段「從新版尾幀重拍後續」，或上方「繼續跑」，就會從第 ${restart.from_index+1} 段重新寫 9B 丹方並續拍。`:
+    `已正式採用第 ${restart.index+1} 段新版；按本段「從新版尾幀重拍後續」，或上方「繼續跑」，就會從第 ${restart.from_index+1} 段重新寫 導演 丹方並續拍。`:
     adoptedSource&&clipIdle()&&['error','cancelled','interrupted'].includes(job.status)?
     `第 ${adoptedSource.index+1} 段已選用正式新版；按本段「從新版尾幀重拍後續」，從第 ${adoptedSource.index+2} 段接拍${reusePrompts?'並沿用已存提示詞':''}。`:
-    batch?.branch&&batch.status==='running'?(batch.branch.mode==='cascade'?(reusePrompts?'新版尾幀分支：沿用已存提示詞，由 H3 接拍。':frozen?'新版尾幀分支：依全曲稿重新拍攝後續段落。':'新版尾幀分支：後續重新拍攝與 9B 當段重寫中。'):'單段替換分支：保留現有後續。'):
+    batch?.branch&&batch.status==='running'?(batch.branch.mode==='cascade'?(reusePrompts?'新版尾幀分支：沿用已存提示詞，由 H3 接拍。':frozen?'新版尾幀分支：依全曲稿重新拍攝後續段落。':'新版尾幀分支：後續重新拍攝與 導演 當段重寫中。'):'單段替換分支：保留現有後續。'):
     batch?.branch&&batch.status==='done'?(job.status==='running'?'新版已採用，正在接著生成未完成段落。':'分支續跑完成；原版影片仍在版本紀錄中。'):
     batch?.adopt_continue_status==='error'&&clipIdle()?`本段已回爐完成，但自動採用續拍沒有啟動：${batch.adopt_continue_error} 可從版本選單選新版，按「確定使用此丹續拍」。`:
     batch?.adopt_continue&&job.status==='retaking'?`回爐中：拍好會自動正式採用，並從新版尾幀續拍後段。`:
-    batch?.adopt_continue_status==='running'?'本段回爐完成，正在正式採用並交給 9B 續拍下一段…':
+    batch?.adopt_continue_status==='running'?'本段回爐完成，正在正式採用並交給 導演 續拍下一段…':
     batch?.status==='error'?`回爐未完成：${batch.error} 原版保留；可從版本選單挑選已完成新版。`+(continuous?' 採用後由新版尾幀續拍。':' 確認凝丹後更新成片。'):
     batch?.status==='cancelled'?'緊急停爐成功：目前未完成的候選已取消；舊片、先前完成的段落和候選都保留。可改丹方再回爐。':
     batch?.status==='done'&&batch.auto_resume?(job.status==='running'?

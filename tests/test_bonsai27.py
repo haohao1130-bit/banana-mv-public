@@ -142,6 +142,29 @@ class Bonsai27AdapterTests(unittest.TestCase):
                     'director_engine': 'bonsai-27b',
                 })
 
+    def test_5070_routes_old_writer_settings_to_bonsai(self):
+        from banana_mv import services
+
+        with mock.patch.object(services, 'PORT', 8193), \
+                mock.patch.object(director35, 'preflight') as check, \
+                mock.patch.object(director35, 'rewrite', return_value='Bonsai draft') as rewrite, \
+                mock.patch.object(services, '_rewrite_once') as legacy:
+            for old_settings in ({}, {'director35': {'engine': '35b'}}):
+                cfg = {**old_settings, 'rewriter': {'thinking': False}}
+                self.assertEqual(services.rewrite_local(cfg, 'Sys', [], 'job'), 'Bonsai draft')
+                self.assertEqual(rewrite.call_args.args[0]['director35']['engine'], 'bonsai-27b')
+            self.assertEqual(check.call_args_list, [mock.call('bonsai-27b')] * 2)
+            legacy.assert_not_called()
+
+    def test_5070_never_downgrades_when_bonsai_is_unavailable(self):
+        from banana_mv import server
+
+        with mock.patch.object(server.backend, 'PORT', 8193), \
+                mock.patch.object(director35, 'preflight', side_effect=ValueError('Bonsai missing')):
+            for old_engine in ('9b', '35b', 'bonsai-27b'):
+                with self.assertRaisesRegex(ValueError, 'Bonsai missing'):
+                    server.route_director({'director_engine': old_engine, 'single_director_27b': True})
+
     def test_warm_session_switches_cleanly_between_35b_and_bonsai27b(self):
         from banana_mv import services
 
@@ -202,7 +225,7 @@ class Bonsai27AdapterTests(unittest.TestCase):
                     mock.patch.object(director35.subprocess, 'Popen', side_effect=spawn) as launch, \
                     mock.patch.object(director35, 'stream_call', return_value=('draft', {})):
                 with director35.warm_session(cfg35, unload_on_success=False) as s1:
-                    self.assertEqual(services.rewrite_local(s1, 'Sys', [('text', 'A')], 'j1'), 'draft')
+                    self.assertEqual(director35.rewrite(s1, 'Sys', [('text', 'A')], 'j1', s1['_director35_server'].stopped), 'draft')
                 lab35.stop_process.assert_not_called()
 
                 # Switching to Bonsai 27B must cleanly stop 35B first, then spawn Bonsai on 8297.

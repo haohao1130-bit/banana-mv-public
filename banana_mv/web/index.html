@@ -106,7 +106,7 @@ body{max-width:980px}.workspaces{display:block}.workspaces>.workspace{order:0;ma
 <p class="muted">27B 自動規劃全曲，再逐段輸出 H3 全咒；已有完整 SHOT 稿則沿用跳過大綱的機制。</p>
 <label><input id="dual-director" type="checkbox" disabled> 舊版雙導演相容欄位（新任務由 27B 執行）</label>
 <p class="muted">新任務由同一顆 27B 逐段依 H3 指南交出六欄稿；不再額外呼叫 9B。</p></div>
-<div id="director35-engine-row" hidden><label for="director-engine">導演引擎（27B 預設／9B 備援）</label><select id="director-engine"><option value="35b" disabled hidden>35B（舊專案相容）</option><option value="bonsai-27b" selected disabled>Bonsai 27B 一條龍導演</option><option value="9b">9B H3 特化導演（備援）</option></select><p id="director35-availability" class="muted"></p></div><label><input id="rewriter_thinking" type="checkbox"> 導演思考模式</label><details class="work-drawer" id="director-tuning"><summary><span>進階導演調校</span><small id="director-tuning-summary"></small></summary><div class="work-drawer-body"><div id="director35-options" class="action-loras" hidden><h4 id="director35-options-title">Bonsai 27B 導演調校</h4><label><input id="director35-mtp" type="checkbox" checked> MTP 加速（推測解碼・可關閉對照速度）</label><label for="director35-context">上下文容量</label><select id="director35-context"><option value="8192">8K</option><option value="16384" selected>16K</option><option value="32768">32K</option></select><div id="director35-moe-row"><label for="director35-cpu-moe">CPU 專家層數（35B 專用；越低越多專家在 GPU）</label><input id="director35-cpu-moe" type="number" min="24" max="40" step="1" value="30"></div><label for="director35-kv">KV Cache</label><select id="director35-kv"><option value="q8_0" selected>Q8_0</option><option value="q4_0">Q4_0</option><option value="f16">FP16</option></select><label for="director35-output">生成上限（思考＋正式稿）</label><select id="director35-output"><option value="2048">2K</option><option value="4096" selected>4K</option><option value="8192">8K</option><option value="12288">12K</option><option value="16384">16K</option></select><div id="director35-reasoning-row" hidden><label for="director35-reasoning">思考額度（獨立腦壓洩壓閥）</label><select id="director35-reasoning"><option value="-1" selected>預設自動（Bonsai 3K／35B 4K）</option><option value="2048">2K</option><option value="3072">3K（Bonsai 推薦）</option><option value="4096">4K</option><option value="8192">8K</option><option value="12288">12K</option></select><p class="muted">開啟思考時建議 32K Context／16K 總生成。有限思考額度至少保留4K給正式稿。若思考後交稿空白或截斷，會保留紀錄並關閉思考重試一次。</p></div><p class="muted">沿用原本通告單、角色圖片與接續影格；每次交稿後卸載35B，才交給 H3。MTP＋視覺尚待實機驗證；若失敗可關閉 MTP 重開新任務，不會暗中切回9B。</p></div><label><input id="lean_commission" type="checkbox" checked> 精簡通告單（推薦）</label><p class="muted">只給 27B 這段需要的事實：固定設定、目前服裝、上一段怎麼結束（含動作方向）、這段事件與歌聲。取消勾選回到舊版長規則，方便比較。</p><div id="rewriter-budget-row" hidden><label for="rewriter_budget">9B 生成上限（思考＋正式稿）</label><select id="rewriter_budget" disabled><option value="16384" selected>16K</option><option value="32768">32K</option></select></div></div></details></div><div class="row"><div><label>影片風格</label><select id="director"><option value="auto">自動導演</option><option value="performance">演唱</option><option value="dance">舞蹈</option><option value="action">武打</option><option value="band">樂團</option><option value="chase">追逐</option><option value="fantasy">奇幻</option><option value="story">劇情</option><option value="horror">懸疑</option><option value="comedy">搞笑</option></select></div><div><label>動作強度</label><select id="intensity"><option value="normal">自然</option><option value="high" selected>高動態</option><option value="extreme">電影級爆發</option></select></div></div><details id="professional-guidance" hidden><summary id="auto-lora-summary">自動導演的舞蹈與武術 LoRA</summary>
+<div id="director35-engine-row" hidden><label for="director-engine">導演引擎（27B 預設／9B 備援）</label><select id="director-engine"><option value="35b" disabled hidden>35B（舊專案相容）</option><option value="bonsai-27b" selected disabled>Bonsai 27B 一條龍導演</option><option value="9b">9B H3 特化導演（備援）</option></select><p id="director35-availability" class="muted"></p></div><label><input id="rewriter_thinking" type="checkbox"> 導演思考模式</label><details class="work-drawer" id="director-tuning"><summary><span>進階導演調校</span><small id="director-tuning-summary"></small></summary><div class="work-drawer-body"><div id="director35-options" class="action-loras" hidden><h4 id="director35-options-title">Bonsai 27B 導演調校</h4><label><input id="director35-mtp" type="checkbox" checked> MTP 加速（推測解碼・可關閉對照速度）</label><label for="director35-context">上下文容量</label><select id="director35-context"><option value="8192">8K</option><option value="16384" selected>16K</option><option value="32768">32K</option></select><div id="director35-moe-row"><label for="director35-cpu-moe">CPU 專家層數（35B 專用；越低越多專家在 GPU）</label><input id="director35-cpu-moe" type="number" min="24" max="40" step="1" value="30"></div><label for="director35-kv">KV Cache</label><select id="director35-kv"><option value="q8_0" selected>Q8_0</option><option value="q4_0">Q4_0</option><option value="f16">FP16</option></select><label for="director35-output">生成上限（思考＋正式稿）</label><select id="director35-output"><option value="2048">2K</option><option value="4096" selected>4K</option><option value="8192">8K</option><option value="12288">12K</option><option value="16384">16K</option></select><div id="director35-reasoning-row" hidden><label for="director35-reasoning">思考額度（獨立腦壓洩壓閥）</label><select id="director35-reasoning"><option value="-1" selected>預設自動（Bonsai 3K／35B 4K）</option><option value="2048">2K</option><option value="3072">3K（Bonsai 推薦）</option><option value="4096">4K</option><option value="8192">8K</option><option value="12288">12K</option></select><p class="muted">開啟思考時建議 32K Context／16K 總生成。有限思考額度至少保留4K給正式稿。若思考後交稿空白或截斷，會保留紀錄並關閉思考重試一次。</p></div><p class="muted">沿用原本通告單、角色圖片與接續影格；寫稿完成後卸載導演模型，再交給 H3。MTP＋視覺尚待實機驗證；若失敗可關閉 MTP 重開新任務，不會暗中切回9B。</p></div><label><input id="lean_commission" type="checkbox" checked> 精簡通告單（推薦）</label><p class="muted">只給 27B 這段需要的事實：固定設定、目前服裝、上一段怎麼結束（含動作方向）、這段事件與歌聲。取消勾選回到舊版長規則，方便比較。</p><div id="rewriter-budget-row" hidden><label for="rewriter_budget">9B 生成上限（思考＋正式稿）</label><select id="rewriter_budget" disabled><option value="16384" selected>16K</option><option value="32768">32K</option></select></div></div></details></div><div class="row"><div><label>影片風格</label><select id="director"><option value="auto">自動導演</option><option value="performance">演唱</option><option value="dance">舞蹈</option><option value="action">武打</option><option value="band">樂團</option><option value="chase">追逐</option><option value="fantasy">奇幻</option><option value="story">劇情</option><option value="horror">懸疑</option><option value="comedy">搞笑</option></select></div><div><label>動作強度</label><select id="intensity"><option value="normal">自然</option><option value="high" selected>高動態</option><option value="extreme">電影級爆發</option></select></div></div><details id="professional-guidance" hidden><summary id="auto-lora-summary">自動導演的舞蹈與武術 LoRA</summary>
 <div id="martial-guidance" class="action-loras" hidden><h4>武術指導</h4><p class="muted">勾選後套用於武打段。</p>
 <div class="action-lora"><label><input id="lora_combat" type="checkbox" checked> Combat V2｜武術動作</label><label>權重 <input id="lora_combat_strength" type="number" min="0" max="1.2" step="0.05" value="0.5"></label><select id="lora_combat_trigger" aria-label="Combat 觸發詞"><option value="none" selected>無觸發（最穩）</option><option value="prfight2">強化：prfight2</option><option value="prfight2_prfin1">重特技：prfight2, prfin1</option></select></div>
 <div class="action-lora"><label><input id="lora_fight_flow" type="checkbox" checked> Fight Flow V2｜連續攻防</label><label>權重 <input id="lora_fight_flow_strength" type="number" min="0" max="1.2" step="0.05" value="0.65"></label><select id="lora_fight_flow_mode" aria-label="Fight Flow 交互模式"><option value="unarmed" selected>徒手攻防</option><option value="melee">近戰兵器</option><option value="gunfu">Gun-fu</option></select></div>
@@ -922,7 +922,7 @@ function renderRestoredAudio(){for(const key of ['song','vocal','effects']){cons
 for(const key of ['song','vocal','effects'])$(key).addEventListener('change',()=>{if($(key).files[0]){delete restoredAudio[key];renderRestoredAudio();}});
 for(let i=0;i<9;i++){const n=i+1,input=$(i===0?'image':'image-'+n);input.onchange=()=>{const file=input.files[0];if(!file)return;if(selectedImages[i])URL.revokeObjectURL(selectedImages[i].url);selectedImages[i]={file,url:URL.createObjectURL(file)};renderImages();};$('remove-image-'+n).onclick=()=>{if(selectedImages[i])URL.revokeObjectURL(selectedImages[i].url);selectedImages[i]=null;input.value='';renderImages();};}
 $('mode').addEventListener('change',renderImages);renderImages();
-let rewriterOptionsChanged=false,directorEngineChanged=false,directorEngineRestored=false,directorCapabilityPending=true,director35Available=false,bonsai27Available=false,preferredUpstream='bonsai-27b';
+let rewriterOptionsChanged=false,directorEngineChanged=false,directorEngineRestored=false,directorCapabilityPending=true,director35Available=false,bonsai27Available=false,localBonsaiOnly=false,preferredUpstream='bonsai-27b';
 function isUpstreamEngine(v){return v==='35b'||v==='bonsai-27b';}
 function activeUpstreamEngine(){
  if(preferredUpstream==='bonsai-27b'&&bonsai27Available)return 'bonsai-27b';
@@ -964,10 +964,10 @@ function restoreRewriterOptions(request){
 }
 function syncRewriterOptions(){
  const hasUpstream=bonsai27Available;
- const target=use35Director()?activeUpstreamEngine():'9b';
+ const target=localBonsaiOnly?'bonsai-27b':use35Director()?activeUpstreamEngine():'9b';
  $('director-engine').value=target;
- $('director-engine').disabled=!($('rewrite').checked&&$('rewriter_thinking').checked&&director35Available&&bonsai27Available);
- if($('bonsai-switch-row'))$('bonsai-switch-row').hidden=!bonsai27Available||!$('rewrite').checked;
+ $('director-engine').disabled=localBonsaiOnly||!($('rewrite').checked&&$('rewriter_thinking').checked&&director35Available&&bonsai27Available);
+ if($('bonsai-switch-row'))$('bonsai-switch-row').hidden=localBonsaiOnly||!bonsai27Available||!$('rewrite').checked;
  if($('use-bonsai-27b'))$('use-bonsai-27b').checked=target==='bonsai-27b';
  $('rewriter-options').hidden=!$('rewrite').checked;
  $('rewriter_thinking').disabled=!$('rewrite').checked;
@@ -1121,13 +1121,15 @@ api('/banana35b/capability',{cache:'no-store'}).then(c=>{
  const available27=c.local5070===true&&c.bonsai_installed===true;
  director35Available=available35;
  bonsai27Available=available27;
- $('open-35b-lab').hidden=c.local5070!==true||!available35;
+ localBonsaiOnly=c.local5070===true;
+ $('open-35b-lab').hidden=true;
  $('director35-engine-row').hidden=c.local5070!==true;
  const engine=$('director-engine');
  const opt35=[...engine.options].find(o=>o.value==='35b');
  const opt27=[...engine.options].find(o=>o.value==='bonsai-27b');
  if(opt35)opt35.disabled=true;
- if(opt27)opt27.disabled=!available27;
+ if(opt27)opt27.disabled=!available27&&!localBonsaiOnly;
+ if(localBonsaiOnly)document.querySelector('label[for="director-engine"]').textContent='導演引擎';
  if(!rewriterOptionsChanged&&!directorEngineRestored){
   $('rewriter_thinking').checked=available27;
   $('whole-song-director').checked=available27;
@@ -1137,12 +1139,12 @@ api('/banana35b/capability',{cache:'no-store'}).then(c=>{
   raise35ThinkingDefaults();
  }
  $('director35-availability').textContent=available27
-  ?'27B 已就緒：預設開思考，獨立完成全曲規劃與逐段 H3 提示詞；9B 僅作備援。'
-  :'Bonsai 27B 不可用：新任務改由 9B 備援。';
+  ?'Bonsai 27B 已就緒，可執行全曲規劃與逐段 H3 寫稿。'
+  :'Bonsai 27B 尚未就緒。需要自動寫稿時，請先確認 27B 已安裝。';
  syncRewriterOptions();updateWorkspaceSummaries();
 }).catch(error=>{
  $('director35-engine-row').hidden=false;
- $('director35-availability').textContent='35B 能力檢查失敗：'+error.message+'。請確認安裝或手動選擇 9B。';
+ $('director35-availability').textContent='Bonsai 27B 狀態檢查失敗：'+error.message+'。請確認 Bonsai 27B 已安裝。';
  syncRewriterOptions();updateWorkspaceSummaries();
 }).finally(()=>{directorCapabilityPending=false;});
 
