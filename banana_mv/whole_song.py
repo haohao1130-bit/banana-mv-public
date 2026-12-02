@@ -1067,7 +1067,8 @@ def _stream_shots(cfg, req, segments, originals, work, rewrite, task, fingerprin
                     accept(clip)
 
         # Keep the same segment boundaries when resuming partway through a group.
-        group_size = LEGACY_BATCH_SIZE if req.get('dual_director') else SHOT_GROUP_SIZE
+        group_size = (LEGACY_BATCH_SIZE if req.get('dual_director')
+                      and not req.get('single_director_27b') else SHOT_GROUP_SIZE)
         group_start = (len(accepted) // group_size) * group_size
         for group_start in range(group_start, len(segments), group_size):
             stop = min(group_start + group_size, len(segments))
