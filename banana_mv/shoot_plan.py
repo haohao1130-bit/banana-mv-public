@@ -1135,6 +1135,21 @@ def _write_lean_prompt(cfg, req, segment, originals, tail, rewrite, progress,
                        reference_images=sum(number not in hidden for number in range(1 + offset, len(refs) + 1)),
                        continuity_frames=segment['motion_frames_to_9b'] + int(bool(tail) and 1 not in hidden))
     base = pictures_parts + motion + [('text', text)] if generic35 else [('text', text)] + pictures_parts + motion
+    if segment.get('scan_repair_note'):
+        # Separate from row['event']: feeding a previous H3 draft through the
+        # event/timing parser would invent duplicate [Shot N] entries.
+        base += [('text', (
+            'GLOBAL 27B SCAN: REPAIR THE EXISTING H3 DRAFT.\n'
+            'The current clip commission and its original image/role bindings are authoritative.\n'
+            'Resolve all the reported factual or continuity defects. Keep valid cinematic '
+            'choices and improve the camera choreography where that helps.\n'
+            'The previous H3 draft may already contain a Python-inserted opening '
+            'overlap shot and shifted picture numbers: do not duplicate that shot.\n'
+            'Return a complete native six-section H3 prompt plus END_STATE.\n'
+            'REPORTED DEFECTS:\n' + str(segment['scan_repair_note']) +
+            '\nPREVIOUS H3 DRAFT TO CORRECT (reference only, not additional events):\n'
+            + str(segment.get('scan_repair_previous_h3', ''))
+        ))]
     attempts = base
     segment['director_mode'] = row['mode']
     segment['commission_words'] = len(text.split())
