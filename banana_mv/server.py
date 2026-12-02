@@ -828,7 +828,7 @@ def worker(job, cfg, original, song, drive):
             write_state(job);return
         if (job['request'].get('single_director_27b')
                 and not job['request'].get('prompt_source_job')
-                and (not job.get('whole_song_scan')
+                and ((not job.get('whole_song_scan') and not job.get('continuation_generation'))
                      or any(not s.get('prompt') or s.get('refresh_prompt') for s in job['segments']))):
             from banana_mv import batch_h3, director35
             with director35.warm_session(cfg, lambda: job['id'] in CANCEL, unload_on_success=True) as song_cfg:
@@ -965,7 +965,8 @@ def worker(job, cfg, original, song, drive):
                 # unchanged. Never reuse a V1 appended-detail prompt.
                 if (job['request'].get('single_director_27b') and seg.get('prompt')
                         and not seg.get('refresh_prompt')
-                        and seg.get('prompt_profile', {}).get('source') == 'whole_song_native_27b'):
+                        and (job.get('continuation_generation')
+                             or seg.get('prompt_profile', {}).get('source') == 'whole_song_native_27b')):
                     from banana_mv.core import normalize_mv_prompt
                     prompt = normalize_mv_prompt(seg['prompt'], len(original) + int(bool(tail)))
                 elif (job.get('resuming') and saved.is_file() and not seg.get('refresh_prompt')

@@ -64,6 +64,17 @@ def existing_file(job,index,take_id,name):
     return path
 
 
+def _saved_27b_prompt(job, seg):
+    if not job['request'].get('single_director_27b'):
+        return None
+    selected = seg.get('selected_take', 'original')
+    path = existing_file(job, seg['index'], selected, 'prompt.txt')
+    prompt = path.read_text(encoding='utf-8') if path.is_file() else ''
+    if not prompt.strip():
+        prompt = seg.get('prompt') or ''
+    return prompt if prompt.strip() else None
+
+
 def take_source(job,index,take_id='current'):
     seg=segment(job,index)
     if take_id=='current':
@@ -402,7 +413,11 @@ def _adopt_branch_clips(job, choices):
     for seg in job['segments']:
         if seg.get('status')!='done':
             seg['status']='waiting'
-            seg['refresh_prompt']=True
+            if prompt := _saved_27b_prompt(job, seg):
+                seg['prompt'] = prompt
+                seg.pop('refresh_prompt', None)
+            else:
+                seg['refresh_prompt'] = True
             seg.pop('prompt_id',None)
             seg.pop('interrupted_render',None)
             seg.pop('scene_state_prompt_sha256',None)
@@ -490,7 +505,9 @@ def continue_from_take(job_id, index, take_id, mode, rewrite_retries=None):
     try:
         job=app.read_state(job_id)
         req = job['request']
-        cfg=app.backend.project_config(dict(req, director_engine='9b') if req.get('whole_song_director') else req)
+        cfg = app.backend.project_config(
+            dict(req, director_engine='9b')
+            if req.get('whole_song_director') and not req.get('single_director_27b') else req)
         require_idle(job,cfg)
         if rewrite_retries is not None:
             job['request']['rewrite_retries']=rewrite_retries
@@ -556,7 +573,11 @@ def continue_from_take(job_id, index, take_id, mode, rewrite_retries=None):
             }
             for child in job['segments'][index+1:]:
                 child['status']='waiting'
-                child['refresh_prompt']=True
+                if prompt := _saved_27b_prompt(job, child):
+                    child['prompt'] = prompt
+                    child.pop('refresh_prompt', None)
+                else:
+                    child['refresh_prompt'] = True
                 child.pop('prompt_id',None)
                 child.pop('interrupted_render',None)
                 child.pop('scene_state_prompt_sha256',None)
@@ -578,7 +599,7 @@ def continue_from_take(job_id, index, take_id, mode, rewrite_retries=None):
                 version=max(existing+[t.get('version',n) for n,t in enumerate(child['takes'],1)]+[0])+1
                 taken={'id':uuid.uuid4().hex[:12],'version':version,
                        'seed':random.randrange(2**48),'created':time.time(),
-                       'status':'waiting','rebuild_prompt':True}
+                       'status':'waiting','rebuild_prompt':not _saved_27b_prompt(job, child)}
                 child['takes'].append(taken);batch.append((i,taken))
             job.setdefault('pending_takes',{}).update({str(i):t for i,t in lineage.items()})
             job['retake'].update(indices=done_after,takes={str(i):t['id'] for i,t in batch})

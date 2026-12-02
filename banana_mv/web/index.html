@@ -795,7 +795,7 @@ function renderComfyProgress(info){
  if(panel.hidden)return;
  const count=`${info.value} / ${info.max}`;
  const speed=info.done>0&&info.elapsed>0?(h3?`｜${(info.elapsed/info.done).toFixed(1)} 秒/步`:`｜${(info.done/info.elapsed).toFixed(0)} tokens/秒`):'';
- const label=(h3?`H3 採樣 ${count} 步`:`9B 寫稿 ${count} tokens`)+speed;
+ const label=(h3?`H3 採樣 ${count} 步`:`提示詞寫稿 ${count} tokens`)+speed;
  const bar=$('comfy-progress-bar');
  bar.max=info.max;
  bar.value=info.value;
@@ -838,7 +838,7 @@ function renderProgress(j){
    $('current-activity').hidden=ended;
    if(ended){$('activity-text').textContent='';return;}
    $('activity-text').textContent=j.status==='assembling'?'全新接續片段完成，正在合成影片…':
-      `第 ${index+1}／${total} 段 · ${branchStages[stage]||'重新取得最新尾幀並準備當段 9B 丹方'}中…`;
+      `第 ${index+1}／${total} 段 · ${branchStages[stage]||'重新取得最新尾幀並準備當段提示詞'}中…`;
    return;
  }
  const done=segments.filter(seg=>seg.status==='done').length;
