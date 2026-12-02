@@ -1126,6 +1126,18 @@ def worker(job, cfg, original, song, drive):
                 atomic_json(work/f'{failed["index"]:02d}_scene_state_attempt.json',failed['scene_state_attempt'])
         job['error_stage']=stage
         job['status']='error'; job['error']=f'{type(e).__name__}: {e}'; write_state(job)
+        try:
+            import traceback
+            log_dir = Path(r'F:\LOG')
+            log_dir.mkdir(parents=True, exist_ok=True)
+            log_file = log_dir / f'error_{job["id"]}_{int(time.time())}.log'
+            log_file.write_text(
+                f'job={job["id"]} stage={stage} error={type(e).__name__}: {e}\n'
+                f'work={work}\n\n{traceback.format_exc()}',
+                encoding='utf-8',
+            )
+        except Exception:
+            pass
         from banana_mv.director35 import record_issue, newest
         record_issue('mv_worker', e, job=job['id'], title=job.get('title'), stage=stage,
                      segment=job.get('current'), engine=job['request'].get('director_engine', '9b'),
