@@ -261,6 +261,8 @@ def _pictures(originals):
     from PIL import Image, ImageOps
     parts=[]
     for i,path in enumerate(originals,1):
+        if isinstance(path, bool):
+            continue
         with Image.open(path) as im:
             im=ImageOps.exif_transpose(im).convert('RGB');im.thumbnail((768,768))
             parts.extend([('text',f'<Picture {i}>:'),('image',im.copy())])
