@@ -14,6 +14,7 @@ from banana_mv.lyrics_reference import clean_lyric_output, excerpt, vocal_timeli
 from banana_mv.mv_scope import clip_ending, ending_contract
 from banana_mv.scene_state import SceneStateError, atomic_json, digest, parse_object
 from banana_mv.shoot_plan import _apply_source_performance, _pictures
+from banana_mv.shooting_rules import MOTION_COVERAGE_EN, PHYSICAL_VISUAL_EN, TRADITIONAL_CHINESE
 from banana_mv.timed_slots import TIME_SPAN, parse_timed_source
 
 VERSION = 7
@@ -225,7 +226,7 @@ def _slot_examples(req, windows, setup):
 
 
 def _slot_system():
-    return '\n\n'.join([SLOT_SYSTEM + '\nSupported modes: ' + ', '.join(MODES),
+    return '\n\n'.join([SLOT_SYSTEM + '\n' + MOTION_COVERAGE_EN + '\n' + PHYSICAL_VISUAL_EN + '\nSupported modes: ' + ', '.join(MODES),
                          CAST_CONTINUITY, SHOT_CRAFT])
 
 
@@ -974,7 +975,7 @@ def _stream_shots(cfg, req, segments, originals, work, rewrite, task, fingerprin
             ]
         if lora_hints := _active_lora_hints(req):
             outline_payload['active_action_loras'] = lora_hints
-        outline_system = (OUTLINE_SYSTEM + '\nSupported activities: ' + ', '.join(MODES)
+        outline_system = (OUTLINE_SYSTEM + '\n' + TRADITIONAL_CHINESE + '\nSupported activities: ' + ', '.join(MODES)
                           + '\nREFERENCE INDEX (activity: keys):\n' + reference_index()
                           + f'\n本次只交 {len(required_indices)} 槽，順序固定為 {required_indices}。'
                           + '\n若有 previous_validation_error，按該錯誤重交完整 JSON。')
@@ -1203,7 +1204,7 @@ def ensure_whole_song_plan(cfg, req, segments, originals, work, rewrite, *, prog
                                         fingerprint, progress, cancelled)
         else:
             parts = [('text', json.dumps(director_task, ensure_ascii=False, separators=(',', ':')))] + _pictures(originals)
-            raw = rewrite(cfg, SYSTEM + '\nSupported modes: ' + ', '.join(MODES), parts, uuid.uuid4().hex[:8])
+            raw = rewrite(cfg, SYSTEM + '\n' + TRADITIONAL_CHINESE + '\n' + MOTION_COVERAGE_EN + '\nSupported modes: ' + ', '.join(MODES), parts, uuid.uuid4().hex[:8])
             (Path(work) / 'whole_song_director_raw.txt').write_text(str(raw), encoding='utf-8')
             setup, shots = _validated(raw, req, count, duration)
         rows = slice_shots(shots, segments)

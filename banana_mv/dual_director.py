@@ -6,6 +6,7 @@ import uuid
 from banana_mv.lyrics_reference import clean_lyric_output, excerpt, vocal_timeline
 from banana_mv.scene_state import SceneStateError, digest, parse_object
 from banana_mv import whole_song
+from banana_mv.shooting_rules import PHYSICAL_VISUAL_EN
 
 VERSION = 1
 SYSTEM = """You are BANANAMV's H3 local shot-detail director. The supplied 35B
@@ -216,6 +217,7 @@ def native_segment(req, segment, originals, tail, cfg, rewrite, progress=None):
              'adds any overlapping opening frames later. Do not add a separate '
              'continuity shot. If the planned opening cuts to a new location, '
              'honor that hard cut instead of carrying motion into a different scene.\n')
+    event += PHYSICAL_VISUAL_EN + '\n'
     # Canonicalize role-first explicit bindings for the ordinary writer's
     # name-based reference handling without modifying the saved shared setup.
     fixed = whole_song._original_picture_tags(
