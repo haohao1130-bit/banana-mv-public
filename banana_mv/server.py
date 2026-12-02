@@ -755,7 +755,7 @@ def worker(job, cfg, original, song, drive):
                         if index and plan['version'] not in (5,whole_song.VERSION):
                             seg['previous_planned_event'] = plan['segments'][index-1]['event']
                     if single_27b_batch:
-                        from banana_mv import batch_h3
+                        from banana_mv import batch_h3, director35
                         job['status'] = 'prewriting_h3'; write_state(job)
                         deferred_9b = batch_h3.prewrite_all_h3_prompts(
                             song_cfg, job, original, work, backend.rewrite_local,
@@ -828,7 +828,7 @@ def worker(job, cfg, original, song, drive):
         if (job['request'].get('single_director_27b')
                 and not job['request'].get('prompt_source_job')
                 and any(not s.get('prompt') or s.get('refresh_prompt') for s in job['segments'])):
-            from banana_mv import batch_h3
+            from banana_mv import batch_h3, director35
             with director35.warm_session(cfg, lambda: job['id'] in CANCEL, unload_on_success=True) as song_cfg:
                 job['status'] = 'prewriting_h3'; write_state(job)
                 deferred_9b = batch_h3.prewrite_all_h3_prompts(
