@@ -102,6 +102,10 @@ class BatchH3Tests(unittest.TestCase):
                     'clip_index': 2,
                     'reason': '<Picture 1> used as actor',
                     'fixed_facts': 'Use <Picture 2> for S1.',
+                }, {
+                    'clip_index': 2,
+                    'reason': 'Subject 3 duplicated on second camera angle',
+                    'fixed_facts': 'Camera follows the same existing Subject 3 in the right-front lane.',
                 }]
             })
             scan_calls = iter([scan_json, scan_json, '{"issues": []}'])
@@ -110,6 +114,7 @@ class BatchH3Tests(unittest.TestCase):
                     {}, job, ['a.png'], work, lambda *_: next(scan_calls))
                 repair_seg = mock_nat.call_args.args[1]
                 self.assertIn('Use <Picture 2>', repair_seg['director_plan']['repair_note'])
+                self.assertIn('Subject 3 duplicated', repair_seg['director_plan']['repair_note'])
                 self.assertEqual(repair_seg['prompt'], 'original 2')
 
             self.assertEqual(report['status'], 'repaired')
