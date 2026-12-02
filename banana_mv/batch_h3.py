@@ -186,10 +186,10 @@ def scan_and_repair_whole_song(
 
     scan_prompt = _build_scan_prompt(segments)
     issues: list[dict] = []
-    # Chunk into overlapping windows so input tokens stay safely under 32K context (~24K input cap).
-    if len(segments) > 5 or len(scan_prompt) > 36000:
-        window_size = 5
-        step = 4
+    # Chunk into overlapping windows so input tokens stay safely under ~16K input cap (32K - 16K output).
+    if len(segments) > 3 or len(scan_prompt) > 24000:
+        window_size = 3
+        step = 2
         seen_clips = set()
         for start in range(0, len(segments), step):
             if cancelled and cancelled():
