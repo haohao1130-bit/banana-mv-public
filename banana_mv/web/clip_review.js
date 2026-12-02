@@ -264,15 +264,18 @@ function renderClipPreviews(job){
     &&['chain','chain5'].includes(job.request?.mode)
     &&row.index+1<job.segments.length);
   const frozen=job.request?.whole_song_director===true;
-  $('clip-review-status').textContent=frozen&&restart&&clipIdle()?
+  const reusePrompts=job.request?.single_director_27b===true;
+  $('clip-review-status').textContent=reusePrompts&&restart&&clipIdle()?
+    `第 ${restart.index+1} 段新版已採用；H3 會從新版尾幀接拍並沿用後段已存提示詞。`:
+    frozen&&restart&&clipIdle()?
     `第 ${restart.index+1} 段已正式採用，從新版尾幀依全曲稿續拍後續段落。`:
     continuous&&restart&&clipIdle()?
     `第 ${restart.index+1} 段新版已正式採用；後面全部是舊時間線。按本段「從本段尾幀續拍第 ${restart.from_index+1} 段」，9B 會重新寫下一段丹方。`:
     restart&&clipIdle()?
     `已正式採用第 ${restart.index+1} 段新版；按本段「從新版尾幀重拍後續」，或上方「繼續跑」，就會從第 ${restart.from_index+1} 段重新寫 9B 丹方並續拍。`:
     adoptedSource&&clipIdle()&&['error','cancelled','interrupted'].includes(job.status)?
-    `第 ${adoptedSource.index+1} 段已選用正式新版；按本段「從新版尾幀重拍後續」，從第 ${adoptedSource.index+2} 段重新交給 9B 寫咒接拍。`:
-    batch?.branch&&batch.status==='running'?(batch.branch.mode==='cascade'?(frozen?'新版尾幀分支：依全曲稿重新拍攝後續段落。':'新版尾幀分支：後續重新拍攝與 9B 當段重寫中。'):'單段替換分支：保留現有後續。'):
+    `第 ${adoptedSource.index+1} 段已選用正式新版；按本段「從新版尾幀重拍後續」，從第 ${adoptedSource.index+2} 段接拍${reusePrompts?'並沿用已存提示詞':''}。`:
+    batch?.branch&&batch.status==='running'?(batch.branch.mode==='cascade'?(reusePrompts?'新版尾幀分支：沿用已存提示詞，由 H3 接拍。':frozen?'新版尾幀分支：依全曲稿重新拍攝後續段落。':'新版尾幀分支：後續重新拍攝與 9B 當段重寫中。'):'單段替換分支：保留現有後續。'):
     batch?.branch&&batch.status==='done'?(job.status==='running'?'新版已採用，正在接著生成未完成段落。':'分支續跑完成；原版影片仍在版本紀錄中。'):
     batch?.adopt_continue_status==='error'&&clipIdle()?`本段已回爐完成，但自動採用續拍沒有啟動：${batch.adopt_continue_error} 可從版本選單選新版，按「確定使用此丹續拍」。`:
     batch?.adopt_continue&&job.status==='retaking'?`回爐中：拍好會自動正式採用，並從新版尾幀續拍後段。`:
