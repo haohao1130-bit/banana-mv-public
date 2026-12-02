@@ -338,3 +338,40 @@ def audit_9b_details(lab, original_shots, details, *, seed=42):
         }
     except Exception:
         return {'approved': True, 'feedback': ''}
+
+
+NATIVE_AUDIT_SYSTEM = """Review one native H3 clip prompt against its authored
+shots, fixed character identities and SRT performance policy. Clip times include
+any opening overlap. Check explicitly for the wrong performer lip-syncing before
+their cue, borrowed character features, and contradictions to established camera,
+action or continuity. An early entrance or move to center is allowed with a quiet
+mouth. If there is a concrete conflict, return its first actual H3 Shot number
+(not the opening overlap shot) and a brief actionable correction preserving the
+lens, cut, cast and story. Return only JSON: {"approved":true} or
+{"approved":false,"shot":2,"feedback":"specific correction"}."""
+
+
+def audit_native_prompt(cfg, segment, prompt, rewrite):
+    """Review via the normal local runtime, which releases Bonsai on return."""
+    import uuid
+    from banana_mv.scene_state import SceneStateError, parse_object
+    audit_cfg = dict(cfg, director35=dict(cfg['director35'], max_tokens=512, whole_song=False),
+                     rewriter=dict(cfg['rewriter'], thinking=False))
+    audit_cfg.pop('_director35_server', None)
+    payload = {
+        'clip_start_song_seconds': segment['start'],
+        'clip_duration_seconds': segment['seconds'],
+        'fixed_cast': segment.get('fixed_reference_settings', ''),
+        'authored_shots': segment['director_plan']['shots'],
+        'native_h3_prompt': prompt,
+    }
+    raw = rewrite(audit_cfg, NATIVE_AUDIT_SYSTEM, [('text', json.dumps(payload, ensure_ascii=False))],
+                  uuid.uuid4().hex[:8])
+    result = parse_object(raw)
+    if result.get('approved') is True:
+        return None
+    shot, feedback = result.get('shot'), result.get('feedback')
+    if (result.get('approved') is not False or type(shot) is not int
+            or not isinstance(feedback, str) or not feedback.strip()):
+        raise SceneStateError('Bonsai 審稿回傳缺少有效的判定、鏡號或原因。')
+    return shot, feedback.strip()[:500]

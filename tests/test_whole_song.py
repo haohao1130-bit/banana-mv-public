@@ -484,6 +484,27 @@ class WholeSongTests(TestCase):
         self.assertFalse((self.work / 'outline.json').exists())
         self.assertFalse((self.work / 'whole_song_checkpoint.json').exists())
 
+    def test_bonsai_tool_brief_reaches_outline_and_shot_writer(self):
+        req = {'whole_song_director': True, 'director_engine': 'bonsai-27b', 'prompt': '搖滾樂團演出。'}
+        slots = segments(30, 15)
+        for seg in slots:
+            seg.update(song_seconds=30, segment_count=2)
+        cfg = dict(self.cfg, _director35_server=object())
+        trace = {'trace': [{'tool': 'query_camera_style', 'args': {'style_name': 'live_assault'}}],
+                 'director_note': 'LIVE ASSAULT 手持跟拍。'}
+        beats = [{'index': i, 'event': f'Performance beat {i}.'} for i in (1, 2)]
+        clips = [{'index': i, 'handoff': f'Position {i}', 'shots': [
+            {'at': 0, 'mode': 'performance', 'visual': f'Handheld shot {i}.'}]} for i in (1, 2)]
+        self.model.side_effect = [{'beats': beats}, {'clips': clips}]
+        with mock.patch('banana_mv.director35.gather_agent_brief', return_value=trace) as brief:
+            whole_song.ensure_whole_song_plan(cfg, req, slots, self.images, self.work, self.model)
+        brief.assert_called_once()
+        self.assertTrue(brief.call_args.kwargs['vision'])
+        self.assertEqual(json.loads((self.work/'director_agent_log.json').read_text()), trace)
+        outline, batch = self.model.call_args_list
+        self.assertEqual(json.loads(outline.args[2][0][1])['director_agent_note'], trace['director_note'])
+        self.assertEqual(json.loads(batch.args[2][-2][1])['director_agent_note'], trace['director_note'])
+
     def test_35b_checkpoints_streamed_slots_before_completion_and_resumes(self):
         req = {'whole_song_director': True, 'director_engine': '35b'}
         slots = segments(204.84, 15)

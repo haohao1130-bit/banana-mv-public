@@ -170,6 +170,36 @@ def native_config(cfg):
     return result
 
 
+def _native_shot_span(prompt, number):
+    from banana_mv.director_shoot import CLOCK
+    opening = re.search(r'(?m)^detailed_description:', prompt)
+    closing = re.search(r'(?m)^overall_soundscape:', prompt)
+    if opening and closing:
+        marker = re.compile(r'(?m)^\[Shot (\d+)\][ \t]*')
+        labels = list(marker.finditer(prompt, opening.end(), closing.start()))
+        for i, label in enumerate(labels):
+            if int(label[1]) == number:
+                end = labels[i + 1].start() if i + 1 < len(labels) else closing.start()
+                start = label.end()
+                if clock := CLOCK.match(prompt[start:end]):
+                    start += clock.end()
+                return start, start + len(prompt[start:end].rstrip())
+    raise SceneStateError(f'審片找不到第 {number} 鏡的內容。')
+
+
+def _replace_native_shot(original, revised, number):
+    start, stop = _native_shot_span(original, number)
+    revised_start, revised_stop = _native_shot_span(revised, number)
+    old, new = original[start:stop], revised[revised_start:revised_stop]
+    refs = re.compile(r'<(?:Subject|Picture|Video|Audio) \d+>', re.I)
+    if not new or old == new or {v.lower() for v in refs.findall(new)} != {v.lower() for v in refs.findall(old)}:
+        raise SceneStateError(f'第 {number} 鏡修稿未修改內容或改動了素材綁定。')
+    focal_length = re.compile(r'\b(\d+(?:\.\d+)?)\s*mm\b', re.I)
+    if set(focal_length.findall(old)) != set(focal_length.findall(new)):
+        raise SceneStateError(f'第 {number} 鏡修稿改動了焦段。')
+    return original[:start] + new + original[stop:]
+
+
 def native_segment(req, segment, originals, tail, cfg, rewrite, progress=None):
     """Adapt a saved 35B slot to the existing native clip-writer contract."""
     from banana_mv.shoot_plan import write_shoot_prompt
@@ -211,8 +241,51 @@ def native_segment(req, segment, originals, tail, cfg, rewrite, progress=None):
     local_req = dict(req, director_engine='9b', rewriter_thinking=False,
                      lean_commission=True, story_plan=False,
                      shared_setup=fixed or req.get('shared_setup', ''))
-    prompt = write_shoot_prompt(native_config(cfg), local_req, candidate,
-                                originals, tail, rewrite, progress)
+    writer_cfg = native_config(cfg)
+    prompt = write_shoot_prompt(writer_cfg, local_req, candidate, originals, tail, rewrite, progress)
+    if req.get('director_engine') == 'bonsai-27b' and cfg.get('director35'):
+        from banana_mv.director_agent import audit_native_prompt
+
+        def report(status, **detail):
+            entry = {'clip_index': segment['index'], 'status': status, **detail}
+            segment['director_agent_audit'] = entry
+            if progress:
+                progress({'director_agent_review': entry})
+
+        report('reviewing')
+        try:
+            rejection = audit_native_prompt(cfg, segment, prompt, rewrite)
+            if rejection:
+                shot, feedback = rejection
+                first = 2 if tail and segment.get('handoff_overlap_frames') else 1
+                if not first <= shot < first + len(local_shots):
+                    raise SceneStateError('Bonsai 審稿回傳了不存在或屬於接續影格的鏡號。')
+        except SceneStateError as error:
+            report('unavailable', feedback=str(error)[:500])
+        except (OSError, RuntimeError) as error:
+            report('unavailable', feedback=str(error)[:500])
+            raise
+        else:
+            if rejection:
+                report('rejected', shot=shot, feedback=feedback)
+                # The native writer numbers only authored shots before Python adds overlap.
+                authored_number = shot - first + 1
+                corrections = (f'\nBonsai review rejected native [Shot {authored_number}] only. '
+                               'Preserve its lens, camera position, cut, cast, bindings and blocking. '
+                               'Correct only the conflict below, and return the normal complete draft.\n'
+                               + feedback)
+                repair = dict(candidate, director_plan=dict(candidate['director_plan'],
+                                                             event=event + corrections))
+                try:
+                    revised = write_shoot_prompt(writer_cfg, local_req, repair,
+                                                 originals, tail, rewrite, progress)
+                    prompt = _replace_native_shot(prompt, revised, shot)
+                except (ValueError, RuntimeError) as error:
+                    report('repair_failed', shot=shot, feedback=str(error)[:500])
+                    raise
+                report('revised', shot=shot, feedback=feedback)
+            else:
+                report('approved')
     # Copy only writer diagnostics/state, never the temporary adapter plan.
     for key in ('director_mode', 'body_form', 'motion_frames_to_9b',
                 'withheld_pictures', 'commission_words', 'writer_rejections',

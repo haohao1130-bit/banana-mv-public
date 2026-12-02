@@ -648,9 +648,20 @@ def worker(job, cfg, original, song, drive):
     work = job_dir(job['id'])
     inp = Path(cfg['comfy_input_dir'])
     parts, tail, tail_frames = [], None, []
+    def load_agent_brief():
+        if 'director_agent' not in job:
+            path = work / 'director_agent_log.json'
+            if path.is_file():
+                job['director_agent'] = json.loads(path.read_text(encoding='utf-8'))
+
     def rewrite_progress(info):
-        job['rewrite_attempt']=info;write_state(job)
+        if review := info.get('director_agent_review'):
+            job.setdefault('director_agent', {}).setdefault('reviews', []).append(review)
+        else:
+            job['rewrite_attempt'] = info
+        write_state(job)
     try:
+        load_agent_brief()
         if job.get('resuming') and job['request'].get('director_schema')==6:
             from banana_mv.python_slots import refresh_stale_timed_plan
             refresh_stale_timed_plan(job,original,work)
@@ -698,6 +709,7 @@ def worker(job, cfg, original, song, drive):
             job['status']='planning_story'; write_state(job)
             if whole_song_plan:
                 def report_drafts(completed, total, outline_ready):
+                    load_agent_brief()
                     job['whole_song_progress'] = {'completed': completed, 'total': total,
                                                   'outline_ready': outline_ready}
                     write_state(job)
@@ -877,7 +889,10 @@ def worker(job, cfg, original, song, drive):
                 # Reuse an existing V2 prompt only when its opening lineage is
                 # unchanged. Never reuse a V1 appended-detail prompt.
                 if (job.get('resuming') and saved.is_file() and not seg.get('refresh_prompt')
-                        and seg.get('prompt_profile', {}).get('source') == 'dual_director_native_9b'):
+                        and seg.get('prompt_profile', {}).get('source') == 'dual_director_native_9b'
+                        and (job['request'].get('director_engine') != 'bonsai-27b'
+                             or seg.get('director_agent_audit', {}).get('status')
+                             in ('approved', 'revised', 'unavailable'))):
                     from banana_mv.core import normalize_mv_prompt
                     prompt=normalize_mv_prompt(saved.read_text(encoding='utf-8'),len(original)+int(bool(tail)))
                 else:

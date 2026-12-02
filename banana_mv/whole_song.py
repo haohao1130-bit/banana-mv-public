@@ -875,25 +875,6 @@ def _stream_shots(cfg, req, segments, originals, work, rewrite, task, fingerprin
     # Checkpoints written before outline index keys simply have none.
     state.setdefault('beat_keys', [])
     state.setdefault('notebook', [])
-    if req.get('director_engine') == 'bonsai-27b' and 'agent_brief' not in state:
-        server = cfg.get('_director35_server')
-        lab = getattr(server, 'lab', None) if server is not None else None
-        if lab is not None and getattr(lab, 'BASE', None):
-            try:
-                from banana_mv import director_agent
-                brief_summary = json.dumps({
-                    'style': task.get('style'),
-                    'duration': task.get('duration'),
-                    'brief': task.get('brief', '')[:1200],
-                    'author_setup': task.get('author_setup', '')[:800],
-                    'active_action_loras': _active_lora_hints(req),
-                }, ensure_ascii=False)
-                agent_res = director_agent.gather_director_brief(lab, brief_summary)
-                state['agent_brief'] = agent_res
-                atomic_json(work / 'director_agent_log.json', agent_res)
-                save()
-            except Exception:
-                state['agent_brief'] = {'trace': [], 'director_note': ''}
     accepted = state['accepted']
     pictures = _pictures(originals)
 
@@ -958,6 +939,26 @@ def _stream_shots(cfg, req, segments, originals, work, rewrite, task, fingerprin
     if not state['beats']:
         from banana_mv.director_examples import reference_index
         outline_payload = {**_outline_task(task), 'cast_bindings': bindings}
+        if req.get('director_engine') == 'bonsai-27b' and cfg.get('_director35_server'):
+            if 'agent_brief' not in state:
+                from banana_mv.director35 import gather_agent_brief
+                brief_summary = json.dumps({
+                    'style': task.get('style'),
+                    'duration': task.get('duration'),
+                    'brief': task.get('brief', '')[:1200],
+                    'author_setup': effective_setup[:800],
+                    'active_action_loras': _active_lora_hints(req),
+                }, ensure_ascii=False)
+                try:
+                    state['agent_brief'] = gather_agent_brief(cfg, brief_summary, vision=bool(pictures))
+                except InterruptedError:
+                    raise
+                except (OSError, ValueError, RuntimeError, KeyError, TypeError, IndexError) as error:
+                    state['agent_brief'] = {'error': str(error)[:500]}
+                atomic_json(work / 'director_agent_log.json', state['agent_brief'])
+                save()
+            if brief := state['agent_brief'].get('director_note'):
+                outline_payload['director_agent_note'] = brief
         required_indices = [window['index'] for window in outline_payload['clip_windows']]
         outline_payload['required_clip_indices'] = required_indices
         if task.get('srt'):
@@ -1022,6 +1023,8 @@ def _stream_shots(cfg, req, segments, originals, work, rewrite, task, fingerprin
         'editing': task['editing'],
         'predicted_bpm': task['music']['predicted_bpm'],
     }
+    if note := state.get('agent_brief', {}).get('director_note'):
+        shared_payload['director_agent_note'] = note
     shared = ('text', json.dumps(shared_payload, ensure_ascii=False, separators=(',', ':')))
     def accept(clip):
         if cancelled and cancelled():

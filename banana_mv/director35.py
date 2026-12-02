@@ -545,6 +545,19 @@ def song_session(cfg, cancelled=None):
         yield dict(cfg, _director35_server=runtime)
 
 
+def gather_agent_brief(cfg, summary, *, vision):
+    """Start the song's own Bonsai session before calling its planning tools."""
+    from banana_mv import director_agent
+    runtime = cfg['_director35_server']
+    opts = dict(cfg['director35'], vision=vision,
+                thinking=bool(cfg['rewriter']['thinking']))
+    lab = runtime.lab if runtime.engine == 'bonsai-27b' else load('bonsai-27b')
+    run = lab.ROOT / 'runs' / ('bonsai_brief_' + secrets.token_hex(6))
+    run.mkdir(parents=True)
+    runtime.start(cfg, opts, run)
+    return director_agent.gather_director_brief(runtime.lab, summary)
+
+
 def _wait_for_port_release(lab, timeout=30):
     """Check actual server teardown, never infer it from free VRAM."""
     port = getattr(lab, 'PORT', 8091)

@@ -74,6 +74,7 @@ class Element{
   insertAdjacentElement(position,child){child.insertPosition=position;return child;}
 }
 const els=Object.fromEntries([...html.matchAll(/\bid="([^"]+)"/g)].map(m=>[m[1],new Element()]));
+els['director35-mtp'].checked=/<input id="director35-mtp"[^>]*\bchecked\b/.test(html);
 Object.assign(els.mode,{value:'independent'});els.aspect.value='16:9';els.resolution.value='720p';els.width.value='1280';els.segment.value='10';els.project_scope.value='full';els.rewrite_retries.value='5';els.director.value='performance';els.intensity.value='high';els.face_identity.checked=true;els.audio_analysis.checked=true;els.music_structure.checked=true;els.rewrite.checked=true;els.persistent_scene_state.checked=true;els.kitchen_attention.checked=true;els.lora_fight_flow.checked=true;els.lora_fight_flow_strength.value='0.65';els.lora_fight_flow_mode.value='unarmed';els.lora_repair.checked=true;els.lora_repair_strength.value='0.5';els.lora_repair_version.value='v2';els.lora_repair_trigger.checked=true;els.lora_combat_strength.value='0.5';els.lora_combat_trigger.value='none';
 els.lora_dance_strength.value='0.70';els.lora_beat_sync_strength.value='1.00';els.lora_choreography_strength.value='0.40';
 const posts=[],uploads=[],resumes=[],copied=[],retakes=[],selections=[],rewrites=[],branches=[],gracefulStops=[],emergencyStops=[];let reviewJob;const approvals=[];let recipeOpened=false;
@@ -155,6 +156,16 @@ vm.runInContext("renderDirector35Meter({local5070:true,engine:'bonsai-27b',stage
 assert.equal(els['director35-grid'].hidden,false);
 assert.match(els['director35-meter-config'].textContent,/Bonsai 2\.5 27B.*全顯存/);
 assert.equal(els['director35-decode'].textContent,'126.7 t/s');
+vm.runInContext("renderDirectorPlan({director_agent:{trace:[{tool:'query_camera_style',args:{style_name:'live_assault'}}],reviews:[{clip_index:8,shot:2,status:'rejected',feedback:'S1 opens early'},{clip_index:8,shot:2,status:'revised'}]}})",context);
+assert.equal(els['director-agent-details'].hidden,false);
+assert.match(els['director-agent-text'].textContent,/query_camera_style/);
+assert.match(els['director-agent-text'].textContent,/第 9 段／第 2 鏡 退件 · S1 opens early/);
+assert.match(els['director-agent-text'].textContent,/第 9 段／第 2 鏡 已更新該鏡/);
+vm.runInContext("renderDirectorPlan({director_agent:{reviews:[{clip_index:8,status:'approved'}]}})",context);
+assert.equal(els['director-agent-details'].hidden,false);
+assert.match(els['director-agent-text'].textContent,/第 9 段 審稿通過/);
+vm.runInContext("renderDirectorPlan({})",context);
+assert.equal(els['director-agent-details'].hidden,true);
 vm.runInContext("bonsai27Available=true;director35Available=true;syncRewriterOptions();",context);
 assert.equal(els['bonsai-switch-row'].hidden,false);
 els['use-bonsai-27b'].checked=true;els['use-bonsai-27b'].events.change();

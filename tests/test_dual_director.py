@@ -198,3 +198,63 @@ class DualDirectorTests(TestCase):
                '[Shot 1] Only one shot.\noverall_soundscape:\nSong.\nnon_diegetic_music:\nSong.')
         with self.assertRaisesRegex(SceneStateError, 'all 2 planned shots'):
             dual_director.finalize_native_shots(raw, self.seg['director_plan']['shots'], 0)
+
+    def test_bonsai_native_act09_rejection_preserves_cut_clock_and_other_shots(self):
+        from test_shoot_plan import ShootPlanTests
+
+        with tempfile.TemporaryDirectory() as tmp:
+            images, cfg, request = ShootPlanTests().fixture(Path(tmp), 'chain5')
+            cfg['director35'] = {'engine': 'bonsai-27b'}
+            cfg['rewriter'] = {'thinking': False, 'model': 'native9b'}
+            req = dict(request, **self.req, dual_director_version=2,
+                       director_engine='bonsai-27b', segment_seconds=15,
+                       lyrics_reference_version=2)
+            req['srt_cues'] = [
+                {'start': 120, 'end': 122.9, 'text': '[S5] first lyric'},
+                {'start': 122.9, 'end': 124, 'text': '[S1] next lyric'},
+            ]
+            self.seg.update(index=8, start=120, seconds=15, song_seconds=204.84,
+                            segment_count=14, motion_frames=[])
+            self.seg['fixed_reference_settings'] = '<Picture 1> = S1 = Lead\n<Picture 2> = S5 = Dancer'
+            self.seg['director_plan']['shots'][1].update(frame=96, frames=264, bindings='S5', visual='S5 watches.')
+            self.seg['director_plan']['shots'][0]['frames'] = 96
+            source = copy.deepcopy(self.seg['director_plan'])
+            feedback = 'Lead advances silently until song time 02:02.900.'
+
+            def draft(first, second):
+                return ('subject_definitions:\n<Subject 1> Lead uses <Picture 2>.\n'
+                        '<Subject 5> Dancer uses <Picture 3>.\nsummary:\nBand.\n'
+                        'retention_analysis:\n<Audio 1>: fully_copy.\ndetailed_description:\n'
+                        f'[Shot 1] {first}\n[Shot 2] At 00:04.000, {second}\n'
+                        'overall_soundscape:\nOriginal song.\nnon_diegetic_music:\nOriginal song.')
+
+            original = draft('A 24mm low-angle camera tracks <Subject 1> singing immediately.',
+                             'The camera holds on <Subject 5>.')
+            revised = draft('A 24mm low-angle camera tracks <Subject 1> advancing silently until his cue.',
+                            'An unwanted change follows <Subject 5>.')
+            writer = mock.Mock(side_effect=[
+                original, json.dumps({'approved': False, 'shot': 2, 'feedback': feedback}), revised,
+            ])
+            progress = mock.Mock()
+            with mock.patch('banana_mv.services.load_config', return_value=cfg), mock.patch.object(
+                    server.backend, 'rewrite_local', writer):
+                prompt = server.local_prompt(cfg, req, self.seg, images, images[0], progress=progress)
+
+            first, audit, repair = writer.call_args_list
+            self.assertTrue(first.args[0]['free_after_rewrite'])
+            self.assertNotIn('director35', repair.args[0])
+            self.assertEqual(audit.args[0]['director35']['engine'], 'bonsai-27b')
+            self.assertNotIn('_director35_server', audit.args[0])
+            review = json.loads(audit.args[2][0][1])
+            self.assertEqual(review['clip_start_song_seconds'], 120)
+            self.assertIn('0.208–3.108s: <Picture 3>', review['native_h3_prompt'])
+            self.assertIn('3.108–4.208s: <Picture 2>', review['native_h3_prompt'])
+            self.assertIn('rejected native [Shot 1] only', repair.args[2][0][1])
+            self.assertIn('[Shot 2] At 00:00.208, A 24mm low-angle camera tracks <Subject 1> advancing silently', prompt)
+            self.assertIn('[Shot 3] At 00:04.208, The camera holds on <Subject 5>.', prompt)
+            self.assertNotIn('unwanted change', prompt)
+            self.assertEqual(self.seg['director_plan'], source)
+            entries = [call.args[0]['director_agent_review'] for call in progress.call_args_list
+                       if 'director_agent_review' in call.args[0]]
+            self.assertEqual([entry['status'] for entry in entries], ['reviewing', 'rejected', 'revised'])
+            self.assertEqual(entries[-1]['shot'], 2)
