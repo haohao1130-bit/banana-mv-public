@@ -128,6 +128,55 @@ class DualDirectorTests(TestCase):
         self.assertEqual(self.seg['end_state'], {'pose': 'settled'})
         self.assertEqual(self.seg['prompt_profile']['source'], 'dual_director_native_9b')
 
+    def test_single_bonsai_writer_preserves_gpu_transport_and_six_fields(self):
+        req = dict(self.req, director_engine='bonsai-27b',
+                   single_director_27b=True, dual_director_version=2)
+        cfg = dict(self.cfg, director35={'engine': 'bonsai-27b'})
+        source = copy.deepcopy(self.seg['director_plan'])
+        with mock.patch('banana_mv.shoot_plan.write_shoot_prompt',
+                        return_value='H3 SIX FIELDS') as writer:
+            result = server.local_prompt(cfg, req, self.seg, ['one', 'two'], 'tail')
+        self.assertEqual(result, 'H3 SIX FIELDS')
+        self.assertEqual(writer.call_count, 1)
+        passed_cfg, passed_req = writer.call_args.args[:2]
+        self.assertEqual(passed_cfg['director35']['engine'], 'bonsai-27b')
+        self.assertNotIn('_director35_server', passed_cfg)
+        self.assertTrue(passed_cfg['_native_h3_27b'])
+        self.assertTrue(passed_cfg['rewriter']['thinking'])
+        self.assertEqual(passed_req['director_engine'], 'bonsai-27b')
+        self.assertFalse(passed_req['story_plan'])
+        self.assertEqual(self.seg['director_plan'], source)
+        self.assertEqual(self.seg['prompt_profile']['source'], 'whole_song_native_27b')
+
+    def test_single_bonsai_failure_uses_only_one_9b_backup(self):
+        req = dict(self.req, director_engine='bonsai-27b',
+                   single_director_27b=True, dual_director_version=2)
+        cfg = dict(self.cfg, director35={'engine': 'bonsai-27b'})
+        defaults = {'rewriter': {'model': 'native9b', 'thinking': False,
+                                 'max_length': 8192}}
+        with mock.patch('banana_mv.services.load_config', return_value=defaults), mock.patch(
+                'banana_mv.shoot_plan.write_shoot_prompt',
+                side_effect=[ValueError('27B invalid format'), '9B BACKUP']) as writer:
+            result = server.local_prompt(cfg, req, self.seg, ['one', 'two'], False)
+        self.assertEqual(result, '9B BACKUP')
+        self.assertEqual(writer.call_count, 2)
+        self.assertIn('director35', writer.call_args_list[0].args[0])
+        self.assertNotIn('director35', writer.call_args_list[1].args[0])
+        self.assertEqual(self.seg['writer_fallback']['engine'], '9b')
+        self.assertEqual(self.seg['prompt_profile']['source'], 'whole_song_fallback_9b')
+
+    def test_single_bonsai_preflight_missing_routes_to_9b(self):
+        req = {'director_engine': 'bonsai-27b', 'rewriter_thinking': True,
+               'single_director_27b': True, 'whole_song_director': True,
+               'dual_director': True}
+        with mock.patch('banana_mv.director35.preflight', side_effect=ValueError('missing')):
+            routed = server.route_director(req)
+        self.assertEqual(routed['director_engine'], '9b')
+        self.assertFalse(routed['whole_song_director'])
+        self.assertFalse(routed['dual_director'])
+        self.assertFalse(routed['single_director_27b'])
+        self.assertIn('unavailable', routed['director_route'])
+
     def test_resume_migrates_only_unapproved_old_dual(self):
         self.seg['dual_director_cache'] = {'event': 'OLD WATER'}
         job = {'request': dict(self.req), 'segments': [self.seg]}

@@ -171,6 +171,17 @@ def native_config(cfg):
     return result
 
 
+def single_27b_config(cfg):
+    """One-model H3 writer: preserve Bonsai transport, use official six-field guide."""
+    if cfg.get('director35', {}).get('engine') != 'bonsai-27b':
+        raise SceneStateError('27B 當段寫稿缺少 Bonsai 模型設定。')
+    result = dict(cfg)
+    result.pop('_director35_server', None)  # Whole-song warm session must be gone before H3.
+    result['_native_h3_27b'] = True
+    result['rewriter'] = dict(cfg['rewriter'], thinking=True)
+    return result
+
+
 def _native_shot_span(prompt, number):
     from banana_mv.director_shoot import CLOCK
     opening = re.search(r'(?m)^detailed_description:', prompt)
@@ -240,12 +251,27 @@ def native_segment(req, segment, originals, tail, cfg, rewrite, progress=None):
     event += whole_song.shot_text(local_shots, include_bindings=True)
     candidate = dict(segment, fixed_reference_settings=fixed,
                      director_plan=dict(source, event=event, handoff_version=1))
-    local_req = dict(req, director_engine='9b', rewriter_thinking=False,
-                     lean_commission=True, story_plan=False,
+    single_27b = req.get('single_director_27b') is True
+    local_req = dict(req, director_engine='bonsai-27b' if single_27b else '9b',
+                     rewriter_thinking=single_27b, lean_commission=True, story_plan=False,
                      shared_setup=fixed or req.get('shared_setup', ''))
-    writer_cfg = native_config(cfg)
-    prompt = write_shoot_prompt(writer_cfg, local_req, candidate, originals, tail, rewrite, progress)
-    if req.get('director_engine') == 'bonsai-27b' and cfg.get('director35'):
+    writer_cfg = single_27b_config(cfg) if single_27b else native_config(cfg)
+    try:
+        prompt = write_shoot_prompt(writer_cfg, local_req, candidate, originals, tail, rewrite, progress)
+    except (ValueError, RuntimeError, OSError) as original_error:
+        if not single_27b:
+            raise
+        # 9B is a bounded backup, never an additional successful-path director.
+        backup_req = dict(local_req, director_engine='9b', rewriter_thinking=False)
+        try:
+            prompt = write_shoot_prompt(native_config(cfg), backup_req, candidate,
+                                        originals, tail, rewrite, progress)
+        except (ValueError, RuntimeError, OSError) as backup_error:
+            raise SceneStateError(
+                f'Bonsai 27B 與 9B 備援都未能交稿：27B={original_error}; 9B={backup_error}'
+            ) from backup_error
+        segment['writer_fallback'] = {'engine': '9b', 'reason': str(original_error)[:400]}
+    if not single_27b and req.get('director_engine') == 'bonsai-27b' and cfg.get('director35'):
         from banana_mv.director_agent import audit_native_prompt
 
         def report(status, **detail):
@@ -298,7 +324,9 @@ def native_segment(req, segment, originals, tail, cfg, rewrite, progress=None):
         else:
             segment.pop(key, None)
     segment['prompt_profile'] = dict(segment.get('prompt_profile', {}),
-                                     source='dual_director_native_9b',
+                                     source=('whole_song_fallback_9b' if segment.get('writer_fallback')
+                                             else 'whole_song_native_27b') if single_27b
+                                             else 'dual_director_native_9b',
                                      upstream_engine=req.get('director_engine', '35b'))
     return prompt
 
