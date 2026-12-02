@@ -257,6 +257,11 @@ def native_segment(req, segment, originals, tail, cfg, rewrite, progress=None, c
     event += whole_song.shot_text(local_shots, include_bindings=True)
     candidate = dict(segment, fixed_reference_settings=fixed,
                      director_plan=dict(source, event=event, handoff_version=1))
+    # Whole-song Thinking findings must reach the actual H3 writer. The planned
+    # shots remain authoritative; the previous H3 draft is repair context only.
+    if source.get('repair_note'):
+        candidate['scan_repair_note'] = source['repair_note']
+        candidate['scan_repair_previous_h3'] = segment.get('prompt', '')
     single_27b = req.get('single_director_27b') is True
     local_req = dict(req, director_engine='bonsai-27b' if single_27b else '9b',
                      rewriter_thinking=single_27b, lean_commission=True, story_plan=False,
