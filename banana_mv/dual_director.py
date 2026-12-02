@@ -159,7 +159,8 @@ NATIVE_VERSION = 2
 
 
 def native_mode(req):
-    return req.get('dual_director') is True and req.get('dual_director_version') == NATIVE_VERSION
+    return (req.get('single_director_27b') is True or
+            (req.get('dual_director') is True and req.get('dual_director_version') == NATIVE_VERSION))
 
 
 def native_config(cfg):

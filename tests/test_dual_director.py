@@ -91,9 +91,13 @@ class DualDirectorTests(TestCase):
             with self.assertRaisesRegex(ValueError, '5070'):
                 server.start({'dual_director': True})
         with mock.patch.object(server.backend, 'PORT', 8193), mock.patch.object(
-                server, 'route_director', side_effect=lambda req: dict(req, director_engine='9b')):
+                server, 'route_director', side_effect=lambda req: dict(req, director_engine='9b')) as route:
             with self.assertRaisesRegex(ValueError, '不會自動降級'):
-                server.start({'dual_director': True})
+                server.start({'dual_director': True, 'dual_director_version': 2})
+        routed = route.call_args.args[0]
+        self.assertTrue(routed['single_director_27b'])
+        self.assertNotIn('dual_director', routed)
+        self.assertNotIn('dual_director_version', routed)
 
     def test_native_writer_uses_ordinary_config_and_immutable_local_plan(self):
         req = dict(self.req, dual_director_version=2)
@@ -129,8 +133,8 @@ class DualDirectorTests(TestCase):
         self.assertEqual(self.seg['prompt_profile']['source'], 'dual_director_native_9b')
 
     def test_single_bonsai_writer_preserves_gpu_transport_and_six_fields(self):
-        req = dict(self.req, director_engine='bonsai-27b',
-                   single_director_27b=True, dual_director_version=2)
+        req = dict(self.req, director_engine='bonsai-27b', single_director_27b=True)
+        req.pop('dual_director')
         cfg = dict(self.cfg, director35={'engine': 'bonsai-27b'})
         source = copy.deepcopy(self.seg['director_plan'])
         with mock.patch('banana_mv.shoot_plan.write_shoot_prompt',

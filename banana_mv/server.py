@@ -313,7 +313,7 @@ def _local_prompt(cfg, req, segment, original, tail, *, scene_input=None, event_
     if req.get('director_schema') == whole_song.VERSION:
         segment['director_mode'] = segment['director_plan']['mode']
         source = 'whole_song_slots' if req.get('whole_song_director') else 'whole_song_director'
-        if req.get('dual_director'):
+        if req.get('single_director_27b') or req.get('dual_director'):
             from banana_mv import dual_director
             if dual_director.native_mode(req):
                 originals = original if isinstance(original, list) else [original]
@@ -1253,29 +1253,20 @@ def route_director(req):
 
 def start(req):
     req = dict(req)
-    dual = req.get('dual_director', False)
-    if not isinstance(dual, bool):
-        raise ValueError('雙導演設定必須為布林值。')
-    # New 5070 jobs use one Bonsai 27B for both whole-song planning and the
-    # per-clip H3 writer. Historical jobs carry no opt-in flag and retain V2.
+    legacy_dual = req.pop('dual_director', False)
+    if not isinstance(legacy_dual, bool):
+        raise ValueError('舊版雙導演設定必須為布林值。')
+    if legacy_dual and backend.PORT != 8193:
+        raise ValueError('舊版雙導演設定僅支援 5070 本機版。')
+    req.pop('dual_director_version', None)
     if (backend.PORT == 8193 and req.get('rewrite', True)
             and not req.get('direct_script') and not req.get('prompt_source_job')):
         req.update(director_engine='bonsai-27b', rewriter_thinking=True,
-                   whole_song_director=True, dual_director=True,
-                   single_director_27b=True)
-    dual = req.get('dual_director', False)
-    if dual:
-        if backend.PORT != 8193 or not req.get('rewrite', True) or req.get('direct_script'):
-            raise ValueError('雙導演僅支援 5070 本機自動導演。')
-        upstream = req.get('director_engine') if req.get('director_engine') in ('35b', 'bonsai-27b') else '35b'
-        req.update(whole_song_director=True, director_engine=upstream, rewriter_thinking=True)
-        if not req.get('prompt_source_job'):
-            from banana_mv.dual_director import NATIVE_VERSION
-            req.update(dual_director_version=NATIVE_VERSION, lean_commission=True)
+                   whole_song_director=True, single_director_27b=True)
+        req.setdefault('lean_commission', True)
     req = route_director(req)
-    dual = req.get('dual_director', False)  # 27B preflight may select the 9B backup.
-    if dual and req.get('director_engine') not in ('35b', 'bonsai-27b'):
-        raise ValueError('雙導演需要可用的 35B 或 Bonsai 27B，不會自動降級為9B。')
+    if req.get('single_director_27b') and req.get('director_engine') != 'bonsai-27b':
+        raise ValueError('Bonsai 27B 尚未就緒，不會自動降級。')
     full_director = req.get('whole_song_director', False)
     if not isinstance(full_director, bool):
         raise ValueError('全曲導演設定必須為布林值。')
@@ -1385,8 +1376,6 @@ def start(req):
             for old, new in zip(source['segments'], plan):
                 for key in ('director_plan', 'fixed_reference_settings', 'direction_ending_contract'):
                     new[key] = old[key]
-                if dual and 'dual_director_cache' in old:
-                    new['dual_director_cache'] = copy.deepcopy(old['dual_director_cache'])
     if vocal and abs(source_audio_duration(drive)-seconds)>1/FPS:
         raise ValueError('人聲與原曲長度不一致；請輸出同起點、保留前後靜音的人聲。')
     aspect = req.get('aspect','16:9')
@@ -1419,11 +1408,6 @@ def start(req):
     if (options.get('anti_jelly') or options.get('sage_attention')) and req['plan_review'] and req.get('rewrite', True):
         graph.update(build_workflow(images_comfy, 'preflight.wav', *size, plan[0]['model_frames'], '', seed, **options))
     preflight(cfg, graph)
-    if dual and not source_plan and not req.get('single_director_27b'):
-        from banana_mv.dual_director import native_config, native_mode, nine_config
-        nine = native_config(cfg) if native_mode(req) else nine_config(cfg)
-        preflight(nine, {'encoder':{'class_type':'CLIPLoader','inputs':{'clip_name':nine['rewriter']['model']}},
-                                    'generate':{'class_type':'TextGenerate','inputs':{}}})
     if req['director_schema'] == whole_song.VERSION and cfg.get('director35') is None and not req['plan_review'] and not source_plan:
         preflight(cfg, {'encoder':{'class_type':'CLIPLoader','inputs':{'clip_name':cfg['rewriter']['model']}},
                         'generate':{'class_type':'TextGenerate','inputs':{}}})
