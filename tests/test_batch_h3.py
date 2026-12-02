@@ -82,8 +82,7 @@ class BatchH3Tests(unittest.TestCase):
             job = {'id': 'job_scan', 'request': {'mode': 'chain5'}, 'segments': segments}
 
             # Clean scan preserves creative prompts
-            with mock.patch.object(batch_h3.director35, 'stream_call', return_value='{"issues": []}'):
-                report = batch_h3.scan_and_repair_whole_song({}, job, ['a.png'], work, None)
+            report = batch_h3.scan_and_repair_whole_song({}, job, ['a.png'], work, lambda *_: '{"issues": []}')
             self.assertEqual(report['status'], 'clean')
             self.assertEqual(report['repaired_clips'], [])
             self.assertEqual(segments[2]['prompt'], 'original 2')
@@ -96,9 +95,8 @@ class BatchH3Tests(unittest.TestCase):
                     'fixed_facts': 'Use <Picture 2> for S1.',
                 }]
             })
-            with mock.patch.object(batch_h3.director35, 'stream_call', return_value=scan_json), \
-                 mock.patch.object(batch_h3.dual_director, 'native_segment', return_value='repaired 2') as mock_nat:
-                report = batch_h3.scan_and_repair_whole_song({}, job, ['a.png'], work, None)
+            with mock.patch.object(batch_h3.dual_director, 'native_segment', return_value='repaired 2') as mock_nat:
+                report = batch_h3.scan_and_repair_whole_song({}, job, ['a.png'], work, lambda *_: scan_json)
 
             self.assertEqual(report['status'], 'repaired')
             self.assertEqual(report['repaired_clips'], [2])
