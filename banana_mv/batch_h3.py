@@ -27,8 +27,6 @@ def _segment_prompt_path(work: Path, index: int) -> Path:
 def _already_prewritten(job: dict, seg: dict, work: Path) -> bool:
     if seg.get('refresh_prompt'):
         return False
-    if seg.get('prompt_profile', {}).get('source') != 'whole_song_native_27b':
-        return False
     path = _segment_prompt_path(work, seg['index'])
     return path.is_file() and bool(path.read_text(encoding='utf-8').strip())
 
