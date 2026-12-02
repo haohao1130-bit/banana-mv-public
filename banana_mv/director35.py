@@ -26,16 +26,23 @@ class DraftStreamInterrupted(RuntimeError):
     """A streamed shot draft can resume from its last committed segment."""
 
 
+UPSTREAM_ENGINES = ('35b', 'bonsai-27b')
+
+
 def record_issue(source, error, **context):
     """Log one failure under runs/issues and append it to runs/issues.jsonl.
 
-    Only on the 5070 machine (F:\\BANANA35B exists). Never raises: logging must
-    not turn a recoverable failure into a crash.
+    Only on the 5070 machine (F:\\BANANA35B or F:\\AI\\BANANABONSAI exists).
+    Never raises: logging must not turn a recoverable failure into a crash.
     """
     try:
-        runs = ROOT / 'runs'
-        if not ROOT.is_dir():
+        from banana_mv import bonsai27
+        target_root = ROOT if ROOT.is_dir() else (
+            bonsai27.ROOT if ROOT == Path(r'F:\BANANA35B') and bonsai27.ROOT.is_dir() else None
+        )
+        if target_root is None:
             return None
+        runs = target_root / 'runs'
         folder = runs / 'issues'
         folder.mkdir(parents=True, exist_ok=True)
         stamp = time.strftime('%Y%m%d_%H%M%S')
@@ -107,11 +114,33 @@ def _stream_stats(event, stage, first=None):
 
 def options(request):
     engine = request.get('director_engine', '9b')
-    if engine not in ('9b', '35b'):
+    if engine not in ('9b', *UPSTREAM_ENGINES):
         raise ValueError('未知導演引擎。')
     if engine == '9b':
         return None
     thinking = request.get('rewriter_thinking') is True
+    if engine == 'bonsai-27b':
+        o = {'engine': 'bonsai-27b',
+             'ctx': request.get('director35_context', 32768),
+             'moe': 0,
+             'kv': request.get('director35_kv', 'q8_0'),
+             'mtp': request.get('director35_mtp', True),
+             'max_tokens': request.get('director35_output', 16384 if thinking else 4096),
+             'reasoning_budget': request.get('director35_reasoning_budget', 3072 if thinking else -1)}
+        if request.get('whole_song_director') is True:
+            o.update(ctx=32768, max_tokens=16384, whole_song=True)
+            if thinking and o['reasoning_budget'] == -1:
+                o['reasoning_budget'] = 3072
+        if (type(o['ctx']) is not int or o['ctx'] not in (8192, 16384, 32768)
+                or o['kv'] not in ('q8_0', 'q4_0', 'f16')
+                or type(o['mtp']) is not bool
+                or type(o['max_tokens']) is not int or not 512 <= o['max_tokens'] <= 16384
+                or o['max_tokens'] + 64 >= o['ctx']
+                or type(o['reasoning_budget']) is not int
+                or o['reasoning_budget'] not in (-1, 2048, 3072, 4096, 8192, 12288)
+                or (thinking and o['reasoning_budget'] != -1 and o['reasoning_budget'] + 4096 > o['max_tokens'])):
+            raise ValueError('Bonsai 27B 設定無效：Context 須大於總生成額度；有限思考額度須至少保留 4096 Tokens 給正式稿。')
+        return o
     o = {'ctx': request.get('director35_context', 32768 if thinking else 16384),
          'moe': request.get('director35_cpu_moe', 30),
          'kv': request.get('director35_kv', 'q8_0'),
@@ -133,7 +162,10 @@ def options(request):
         raise ValueError('35B 設定無效：Context 須大於總生成額度；有限思考額度須至少保留 4096 Tokens 給正式稿。')
     return o
 
-def load():
+def load(engine='35b'):
+    if engine == 'bonsai-27b':
+        from banana_mv import bonsai27
+        return bonsai27.BonsaiLab()
     # Separate module instance: lab Cancel cannot stop a formal MV director.
     if not (ROOT/'installed.json').is_file() or not (ROOT/'banana35.py').is_file():
         raise ValueError('請先安裝 BANANA35B V2 及模型。')
@@ -144,8 +176,8 @@ def load():
         raise ValueError('請先套用 BANANA35B V2 8193 更新包。')
     return lab
 
-def preflight():
-    lab = load()
+def preflight(engine='35b'):
+    lab = load(engine) if engine != '35b' else load()
     lab.executable()
     for name in (lab.MODEL,lab.MM):
         lab.check_gguf(lab.ROOT/'models'/name)
@@ -284,13 +316,20 @@ def stream_call(lab, msg, o, run, attempt, sampling, *, on_draft=None):
     # With images, llama-server knows the actual multimodal token count and
     # stops the slot at its context boundary with context shifting disabled.
     _stats(budget=max_tokens)
-    payload={'model':'banana35b','messages':msg,'stream':True,'stream_options':{'include_usage':True},'timings_per_token':True,'return_progress':True,
-             'max_tokens':max_tokens,'temperature':float(sampling.get('temperature',.7)),
-             'top_p':float(sampling.get('top_p',.8)),'top_k':int(sampling.get('top_k',20)),
+    is_bonsai = o.get('engine') == 'bonsai-27b'
+    temp = float(sampling.get('temperature', 1.0 if (is_bonsai and thinking) else .7))
+    top_p = float(sampling.get('top_p', 0.95 if (is_bonsai and thinking) else .8))
+    if is_bonsai and thinking and (temp, top_p) == (0.7, 0.8):
+        temp, top_p = 1.0, 0.95
+    payload={'model':'bonsai27b' if is_bonsai else 'banana35b','messages':msg,'stream':True,'stream_options':{'include_usage':True},'timings_per_token':True,'return_progress':True,
+             'max_tokens':max_tokens,'temperature':temp,
+             'top_p':top_p,'top_k':int(sampling.get('top_k',20)),
              'seed':o['seed'],'chat_template_kwargs':kwargs,
              # Keep prefix caching available if the shot stream needs to resume.
              'cache_prompt':True,
              'reasoning_budget_tokens':reasoning_budget}
+    if is_bonsai:
+        payload['min_p'] = float(sampling.get('min_p', 0.05))
     if reasoning_budget > 0:
         payload['reasoning_budget_message'] = BUDGET_MESSAGE
     if 'presence_penalty' in sampling:payload['presence_penalty']=float(sampling['presence_penalty'])
@@ -348,9 +387,10 @@ def stream_call(lab, msg, o, run, attempt, sampling, *, on_draft=None):
 def rewrite(cfg,system,parts,job_id,stopped):
     started=time.monotonic()
     server = cfg.get('_director35_server')
+    engine = cfg['director35'].get('engine', '35b')
     with _STATS_LOCK:
         _STATS.clear()
-        _STATS.update(active=True,stage='prefill' if server and server.run else 'loading',started=started,mtp=cfg['director35']['mtp'],thinking=bool(cfg['rewriter']['thinking']),context=cfg['director35']['ctx'],cpu_moe=cfg['director35']['moe'],budget=cfg['director35']['max_tokens'],reasoning_budget=cfg['director35'].get('reasoning_budget',-1),attempt=1)
+        _STATS.update(engine=engine,active=True,stage='prefill' if server and server.run else 'loading',started=started,mtp=cfg['director35']['mtp'],thinking=bool(cfg['rewriter']['thinking']),context=cfg['director35']['ctx'],cpu_moe=cfg['director35']['moe'],budget=cfg['director35']['max_tokens'],reasoning_budget=cfg['director35'].get('reasoning_budget',-1),attempt=1)
     outcome='done'
     try:
         return _rewrite(cfg,system,parts,job_id,stopped)
@@ -366,6 +406,7 @@ class _RewriteServer:
         self.stopped = stopped
         self.cancelled = cancelled
         self.reusable = reusable
+        self.engine = None
         self.lab = None
         self.run = None
         self.vision = None
@@ -374,6 +415,11 @@ class _RewriteServer:
     def _build_argv(self, cfg, opts):
         lab = self.lab
         exe = lab.executable()
+        if opts.get('engine') == 'bonsai-27b':
+            argv = lab.args_for(opts, exe)
+            if not opts['vision'] and cfg.get('_director35_server') is not None:
+                argv += ['--cache-reuse', '256']
+            return exe, argv
         argv = lab.args_for(dict(opts, vision=False), exe)
         if opts['vision']:
             projector = lab.ROOT/'models'/lab.MM
@@ -388,6 +434,13 @@ class _RewriteServer:
                 and self.lab.PROC is not None and self.lab.PROC.poll() is None)
 
     def start(self, cfg, opts, run):
+        target_engine = opts.get('engine', '35b')
+        if self.run is not None and self.reusable and self.engine != target_engine:
+            self.stack.close()
+            self.lab = self.run = self.vision = self.argv = self.engine = None
+        if self.lab is None:
+            self.lab = load(target_engine) if target_engine != '35b' else load()
+            self.engine = target_engine
         exe, target_argv = self._build_argv(cfg, opts)
         if self.run is not None:
             if not self.reusable:
@@ -408,6 +461,7 @@ class _RewriteServer:
             self.stack.close()
             self.run = self.vision = self.argv = None
         self.lab.STOP.clear()
+        self.engine = target_engine
         self.run, self.vision, self.argv = run, opts['vision'], target_argv
         self.lab.save(run/'settings.json', dict(opts, argv=target_argv, server_run=run.name))
         self.stack.enter_context(_running_server(cfg, self.lab, exe, target_argv, run, self))
@@ -493,10 +547,11 @@ def song_session(cfg, cancelled=None):
 
 def _wait_for_port_release(lab, timeout=30):
     """Check actual server teardown, never infer it from free VRAM."""
+    port = getattr(lab, 'PORT', 8091)
     deadline = time.monotonic() + timeout
-    while lab.port_in_use(8091):
+    while lab.port_in_use(port):
         if time.monotonic() >= deadline:
-            raise RuntimeError('35B 連接埠 8091 尚未釋放，停止提交 H3。')
+            raise RuntimeError(f'導演連接埠 {port} 尚未釋放，停止提交 H3。')
         time.sleep(.5)
 
 
@@ -551,8 +606,9 @@ def _running_server(cfg, lab, p, argv, run, owner):
         target=urlparse(cfg['comfy_url'])
         if backend.PORT!=8193 or sys.platform!='win32' or target.hostname not in ('127.0.0.1','localhost') or target.port!=8000:
             raise ValueError('35B 僅支援 Windows 5070 本機版。')
-        if lab.port_in_use(8091) or lab.port_in_use(8092):
-            raise RuntimeError('請先關閉獨立35B實驗室；不接管既有程序。')
+        port = getattr(lab, 'PORT', 8091)
+        if lab.port_in_use(8091) or lab.port_in_use(8092) or (port != 8091 and lab.port_in_use(port)):
+            raise RuntimeError('請先關閉獨立35B實驗室或獨立Bonsai視窗；不接管既有程序。')
         if is_cancelled():
             raise InterruptedError('已停止35B。')
         guard()
@@ -607,51 +663,60 @@ def _rewrite(cfg,system,parts,job_id,stopped):
 
 
 def _request(cfg, system, parts, job_id, stopped, runtime):
-    if runtime.lab is None:
-        runtime.lab = load()
-    lab = runtime.lab
     o = dict(cfg['director35'])
+    engine = o.get('engine', '35b')
+    label = 'Bonsai 27B' if engine == 'bonsai-27b' else '35B'
+    if runtime.lab is None or (runtime.reusable and runtime.engine != engine):
+        if runtime.run is not None and runtime.reusable:
+            runtime.stack.close()
+            runtime.run = runtime.vision = runtime.argv = None
+        runtime.lab = load(engine) if engine != '35b' else load()
+        runtime.engine = engine
+    lab = runtime.lab
     if cfg['rewriter']['thinking']:
         system += '\n\n' + THINKING_RULE
     msg = messages(system, parts)
     vision = isinstance(msg[1]['content'], list)
     _stats(vision=vision)
     o.update(vision=vision, thinking=bool(cfg['rewriter']['thinking']), seed=secrets.randbelow(2**31))
-    run = ROOT/'runs'/('mv_'+time.strftime('%Y%m%d_%H%M%S')+'_'+job_id+'_'+secrets.token_hex(3))
-    run.mkdir(parents=True)
+    run_root = lab.ROOT if engine == 'bonsai-27b' else ROOT
+    prefix = 'bonsai_' if engine == 'bonsai-27b' else 'mv_'
+    run = run_root/'runs'/(prefix+time.strftime('%Y%m%d_%H%M%S')+'_'+job_id+'_'+secrets.token_hex(3))
+    run.mkdir(parents=True, exist_ok=True)
     lab.save(run/'messages.json', msg)
     try:
         runtime.start(cfg, o, run)
+        lab = runtime.lab
         if lab.PROC is None or lab.PROC.poll() is not None:
-            raise RuntimeError('35B 程序已停止，請查看 '+str(runtime.run/'llama_server.log'))
+            raise RuntimeError(f'{label} 程序已停止，請查看 '+str(runtime.run/'llama_server.log'))
         for attempt in range(1 if o.get('whole_song') else 2):
-            if stopped.is_set() or lab.STOP.is_set():raise InterruptedError('已停止35B。')
+            if stopped.is_set() or lab.STOP.is_set():raise InterruptedError(f'已停止{label}。')
             out,metrics=stream_call(lab,msg,o,run,attempt,cfg['rewriter'],
                                     on_draft=cfg.get('_director35_draft_progress'))
-            if stopped.is_set() or lab.STOP.is_set():raise InterruptedError('已停止35B。')
+            if stopped.is_set() or lab.STOP.is_set():raise InterruptedError(f'已停止{label}。')
             if out:
                 if metrics.get('finish_reason') != 'length':
                     (run/'formal.txt').write_text(out,encoding='utf-8')
                 return out
             if o.get('whole_song'):
-                raise ValueError('35B 全曲拍攝稿空白或截斷；可關閉思考後手動重新規劃。')
+                raise ValueError(f'{label} 全曲拍攝稿空白或截斷；可關閉思考後手動重新規劃。')
             if not o['thinking'] or attempt:break
             reason='思考後交稿遭截斷' if metrics.get('finish_reason')=='length' else '思考後正式稿空白'
             _stats(retry_reason=reason+'；關閉思考重試一次')
             (run/'retry_reason.txt').write_text(reason+'；關閉思考重試一次',encoding='utf-8')
-        raise ValueError('35B 正式稿空白（保底重試後仍失敗）。')
+        raise ValueError(f'{label} 正式稿空白（保底重試後仍失敗）。')
     except Exception as e:
         guard_path = runtime.run/'guard_error.txt' if runtime.run is not None else None
         (run/'error.txt').write_text(str(e),encoding='utf-8')
         if not stopped.is_set():
-            record_issue('director35', e, run=run.name, call=job_id,
+            record_issue('director35', e, engine=engine, run=run.name, call=job_id,
                          guard=guard_path.read_text(encoding='utf-8')
                          if guard_path is not None and guard_path.is_file() else None)
-        if stopped.is_set():raise InterruptedError('已停止35B。') from e
+        if stopped.is_set():raise InterruptedError(f'已停止{label}。') from e
         if cfg.get('_director35_draft_progress') and o.get('whole_song'):
             connection_failed = (isinstance(e, (ConnectionError, TimeoutError, IncompleteRead))
                                  or (isinstance(e, URLError) and not isinstance(e, HTTPError)
                                      and isinstance(e.reason, OSError)))
             if isinstance(e, DraftStreamInterrupted) or connection_failed:
                 raise DraftStreamInterrupted(f'{e}；紀錄 {run}') from e
-        raise RuntimeError('35B 導演失敗（未切回9B）：'+str(e)+'；紀錄 '+str(run)) from e
+        raise RuntimeError(f'{label} 導演失敗（未切回9B）：'+str(e)+'；紀錄 '+str(run)) from e

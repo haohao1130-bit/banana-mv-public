@@ -53,8 +53,9 @@ def project_config(request):
         from banana_mv import director35
         opts = director35.options(request)
         if PORT != 8193 or os.name != 'nt':
-            raise ValueError('35B 僅支援 Windows 5070 本機版。')
-        director35.preflight()
+            raise ValueError('35B／Bonsai 27B 僅支援 Windows 5070 本機版。')
+        engine = request.get('director_engine', '35b')
+        director35.preflight(engine) if engine != '35b' else director35.preflight()
         cfg['director35'] = opts
     if 'rewriter_thinking' not in request and 'rewriter_budget' not in request:
         return cfg

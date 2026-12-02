@@ -1138,8 +1138,8 @@ def ensure_whole_song_plan(cfg, req, segments, originals, work, rewrite, *, prog
                                                        if k not in ('input_sha256', 'content_sha256')})):
             raise SceneStateError('保存的全曲拍攝稿與專案資料不一致。')
         return saved
-    if fixed_slots and req.get('director_engine', '9b') != '35b':
-        raise SceneStateError('新的全曲拍攝稿只使用 35B。')
+    if fixed_slots and req.get('director_engine', '9b') not in ('35b', 'bonsai-27b'):
+        raise SceneStateError('新的全曲拍攝稿只使用 35B 或 Bonsai 27B。')
     director_task = {key: value for key, value in task.items() if key not in ('clip_windows', 'ending')}
     director_task['ending'] = ending_contract({**req, 'segment_seconds': duration}, duration)
     peaks = set()

@@ -214,7 +214,8 @@ def native_segment(req, segment, originals, tail, cfg, rewrite, progress=None):
         else:
             segment.pop(key, None)
     segment['prompt_profile'] = dict(segment.get('prompt_profile', {}),
-                                     source='dual_director_native_9b')
+                                     source='dual_director_native_9b',
+                                     upstream_engine=req.get('director_engine', '35b'))
     return prompt
 
 

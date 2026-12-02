@@ -151,6 +151,20 @@ vm.runInContext("renderDirector35Meter({local5070:true,engine:'35b',stage:'prefi
 assert.equal(els['director35-grid'].hidden,false);
 assert.equal(els['director35-meter-bar'].hidden,false);
 assert.equal(els['director35-meter-bar'].value,20);
+vm.runInContext("renderDirector35Meter({local5070:true,engine:'bonsai-27b',stage:'writing',active:true,decode_tps:126.7,mtp:true,mtp_accept_pct:85.0,budget:16384,output_tokens:512})",context);
+assert.equal(els['director35-grid'].hidden,false);
+assert.match(els['director35-meter-config'].textContent,/Bonsai 2\.5 27B.*全顯存/);
+assert.equal(els['director35-decode'].textContent,'126.7 t/s');
+vm.runInContext("bonsai27Available=true;director35Available=true;syncRewriterOptions();",context);
+assert.equal(els['bonsai-switch-row'].hidden,false);
+els['use-bonsai-27b'].checked=true;els['use-bonsai-27b'].events.change();
+assert.equal(els['director-engine'].value,'bonsai-27b');
+assert.equal(els['whole-song-director'].checked,true);
+assert.equal(els['dual-director'].checked,true);
+assert.equal(els['director35-moe-row'].hidden,true);
+assert.match(els['director-tuning-summary'].textContent,/Bonsai 27B\+9B｜全顯存｜32K｜MTP/);
+els['use-bonsai-27b'].checked=false;els['use-bonsai-27b'].events.change();
+vm.runInContext("bonsai27Available=false;director35Available=false;rewriterOptionsChanged=false;directorEngineChanged=false;$('whole-song-director').checked=false;$('dual-director').checked=false;$('rewriter_thinking').checked=false;syncRewriterOptions();",context);
 
 assert.equal(els['martial-guidance'].hidden,true);
 assert.equal(els['dance-guidance'].hidden,true);

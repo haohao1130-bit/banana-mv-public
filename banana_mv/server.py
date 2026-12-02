@@ -1088,19 +1088,24 @@ def promote_draft(source_id,steps=8):
 
 
 def route_director(req):
-    """Thinking on runs the 35B director; thinking off runs the 9B direct path.
+    """Thinking on runs the upstream director (35B or Bonsai 27B); thinking off runs 9B.
 
-    New tasks only. A 35B request without thinking, or with 35B unavailable,
+    New tasks only. An upstream request without thinking, or with 35B unavailable,
     becomes 9B; req['director_route'] records why for the issue log and UI.
+    Bonsai 27B errors stay visible unless thinking is off, avoiding silent A/B drift.
     """
-    if (req.get('director_engine') != '35b' or req.get('prompt_source_job')
+    engine = req.get('director_engine')
+    if (engine not in ('35b', 'bonsai-27b') or req.get('prompt_source_job')
             or not req.get('rewrite', True) or req.get('direct_script')):
         return req  # manual scripts and draft upgrades keep their own path
     if not req.get('rewriter_thinking'):
         req['director_engine'] = '9b'; req['director_route'] = 'thinking_off_9b'
         return req
+    from banana_mv import director35
+    if engine == 'bonsai-27b':
+        director35.preflight('bonsai-27b')
+        return req
     try:
-        from banana_mv import director35
         director35.preflight()
     except (ValueError, OSError, AttributeError) as error:
         req['director_engine'] = '9b'; req['director_route'] = f'35b_unavailable_9b: {error}'
@@ -1115,13 +1120,14 @@ def start(req):
     if dual:
         if backend.PORT != 8193 or not req.get('rewrite', True) or req.get('direct_script'):
             raise ValueError('雙導演僅支援 5070 本機自動導演。')
-        req.update(whole_song_director=True, director_engine='35b', rewriter_thinking=True)
+        upstream = req.get('director_engine') if req.get('director_engine') in ('35b', 'bonsai-27b') else '35b'
+        req.update(whole_song_director=True, director_engine=upstream, rewriter_thinking=True)
         if not req.get('prompt_source_job'):
             from banana_mv.dual_director import NATIVE_VERSION
             req.update(dual_director_version=NATIVE_VERSION, lean_commission=True)
     req = route_director(req)
-    if dual and req.get('director_engine') != '35b':
-        raise ValueError('雙導演需要可用的35B，不會自動降級為9B。')
+    if dual and req.get('director_engine') not in ('35b', 'bonsai-27b'):
+        raise ValueError('雙導演需要可用的 35B 或 Bonsai 27B，不會自動降級為9B。')
     full_director = req.get('whole_song_director', False)
     if not isinstance(full_director, bool):
         raise ValueError('全曲導演設定必須為布林值。')

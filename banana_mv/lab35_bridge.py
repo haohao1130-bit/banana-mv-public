@@ -95,7 +95,9 @@ def get(handler, path, backend):
     if backend.PORT != 8193 or sys.platform != 'win32':
         return handler.send_error(404)
     if path == '/banana35b/capability':
-        return handler.send_json({'local5070': True, 'installed': ready()})
+        from banana_mv import bonsai27
+        return handler.send_json({'local5070': True, 'installed': ready(),
+                                  'bonsai_installed': bonsai27.ready()})
     try:
         lab = load()
         if path in ('/banana35b','/banana35b/'):

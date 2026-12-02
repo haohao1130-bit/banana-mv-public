@@ -132,7 +132,8 @@ def snapshot(live=None):
 
 def current(large, small):
     """Active engine first; otherwise keep the latest real call visible."""
-    candidates = [dict(info, engine=engine) for info, engine in ((large, '35b'), (small, '9b'))
+    upstream = (large or {}).get('engine') or '35b'
+    candidates = [dict(info, engine=engine) for info, engine in ((large, upstream), (small, '9b'))
                   if info.get('stage')]
     if not candidates:
         return {}
