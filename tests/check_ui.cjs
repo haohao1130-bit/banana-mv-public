@@ -173,8 +173,10 @@ assert.equal(els['director-engine'].value,'bonsai-27b');
 assert.equal(els['whole-song-director'].checked,true);
 assert.equal(els['dual-director'].checked,true);
 assert.equal(els['director35-moe-row'].hidden,true);
-assert.match(els['director-tuning-summary'].textContent,/Bonsai 27B\+9B｜全顯存｜32K｜MTP/);
+assert.match(els['director-tuning-summary'].textContent,/Bonsai 27B 一條龍｜全顯存｜32K｜MTP/);
 els['use-bonsai-27b'].checked=false;els['use-bonsai-27b'].events.change();
+assert.equal(els['director-engine'].value,'9b');
+assert.equal(els['dual-director'].checked,false);
 vm.runInContext("bonsai27Available=false;director35Available=false;rewriterOptionsChanged=false;directorEngineChanged=false;$('whole-song-director').checked=false;$('dual-director').checked=false;$('rewriter_thinking').checked=false;syncRewriterOptions();",context);
 
 assert.equal(els['martial-guidance'].hidden,true);
