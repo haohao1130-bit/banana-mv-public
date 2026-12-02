@@ -52,6 +52,7 @@ No notes for a downstream writer, no commentary, no extra JSON fields required."
 
 LEGACY_BATCH_SIZE = 3
 SHOT_GROUP_SIZE = 7
+BONSAI_RETRY_LIMIT = 3  # Three retries after the first attempt, per outline or pending shot batch.
 CAST_CONTINUITY = (
     'Use one physical instance of each established character within a continuous scene. '
     'Multiple references assigned to the same character describe that same person. '
@@ -530,15 +531,19 @@ class _ClipStream:
     _prefix = re.compile(r'^\s*(?:\x60\x60\x60(?:json)?\s*)?\{\s*"clips"\s*:\s*\[\s*(?=\{)')
     _separator = re.compile(r'\s*,\s*(?=\{)')
 
-    def __init__(self, accept, limit):
+    def __init__(self, accept, limit, *, defer_validation=False):
         self.accept = accept
         self.limit = limit
         self.saved = 0
         self.cursor = None
         self.decoder = json.JSONDecoder()
+        self.defer_validation = defer_validation
+        self.validation_error = None
 
     def feed(self, text):
-        if '}' not in text:
+        # Keep the SSE transport alive long enough to save the raw response;
+        # report a rejected complete slot to Python once the call returns.
+        if self.validation_error is not None or '}' not in text:
             return
         while self.saved < self.limit:
             if self.cursor is None:
@@ -551,7 +556,13 @@ class _ClipStream:
                 slot, end = self.decoder.raw_decode(text, match.end())
             except json.JSONDecodeError:
                 return
-            self.accept(slot)
+            try:
+                self.accept(slot)
+            except ValueError as error:
+                if not self.defer_validation:
+                    raise
+                self.validation_error = error
+                return
             self.cursor = end
             self.saved += 1
 
@@ -878,6 +889,23 @@ def _stream_shots(cfg, req, segments, originals, work, rewrite, task, fingerprin
     state.setdefault('notebook', [])
     accepted = state['accepted']
     pictures = _pictures(originals)
+    bonsai_retry = bool(req.get('single_director_27b') and
+                        req.get('director_engine') == 'bonsai-27b')
+    retry_limit = BONSAI_RETRY_LIMIT if bonsai_retry else 1
+    retry_path = work / 'whole_song_27b_retry_log.json'
+    retry_events = (json.loads(retry_path.read_text(encoding='utf-8')).get('events', [])
+                    if bonsai_retry and retry_path.is_file() else [])
+
+    def record_retry(phase, attempt, error):
+        if not bonsai_retry:
+            return
+        retry_events.append({
+            'phase': phase, 'attempt': attempt,
+            'next_pending_clip': len(accepted) + 1,
+            'error_type': type(error).__name__,
+            'python_feedback': str(error)[:1500],
+        })
+        atomic_json(retry_path, {'version': 1, 'events': retry_events})
 
     def save_outline():
         atomic_json(work / 'outline.json', {
@@ -901,6 +929,8 @@ def _stream_shots(cfg, req, segments, originals, work, rewrite, task, fingerprin
         active_cfg = dict(cfg, _director35_draft_progress=stream.feed) if stream else cfg
         raw = rewrite(active_cfg, system, parts, call_id)
         (work / f'whole_song_{label}_{call_id}_raw.txt').write_text(str(raw), encoding='utf-8')
+        if stream is not None and stream.validation_error is not None:
+            raise stream.validation_error
         if not shared or not isinstance(raw, str):
             return parse_object(raw)
         # A streamed slot counts only after its object has actually closed.
@@ -979,28 +1009,55 @@ def _stream_shots(cfg, req, segments, originals, work, rewrite, task, fingerprin
                           + '\nREFERENCE INDEX (activity: keys):\n' + reference_index()
                           + f'\n本次只交 {len(required_indices)} 槽，順序固定為 {required_indices}。'
                           + '\n若有 previous_validation_error，按該錯誤重交完整 JSON。')
-        try:
-            outline = direct(outline_system, outline_payload, 'outline')
-            beats = _outline_beats(outline, required_indices)
-        except SceneStateError as error:
-            retry_payload = {**outline_payload, 'previous_validation_error': str(error)}
-            outline = direct(outline_system, retry_payload, 'outline_retry')
-            beats = _outline_beats(outline, required_indices)
-        setup = _visual(outline.get('setup', ''), 'setup', req, count, False)
-        authored_roles = role_pictures(effective_setup)
-        for role, picture in role_pictures(setup).items():
-            if role in authored_roles and authored_roles[role] != picture:
-                raise SceneStateError(f'全曲大綱改動了共同設定的 {role} 圖片綁定。')
-        # Authored cast bindings are Python-owned: the outline may not restate or
-        # redefine who is S1/S2, so its setup is dropped when the author bound roles.
-        if authored_roles or bindings:
-            setup = ''
-        state['beats'] = [fix_cast_labels(_visual(beat.get('event'), 'event', req, count), names, pictures_by_name)
-                          for beat in beats]
-        state['beat_keys'] = [_beat_keys(beat, req, count) for beat in beats]
-        for keys in state['beat_keys']:
-            if keys.get('cast'):
-                keys['cast'] = fix_cast_labels(keys['cast'], names, pictures_by_name)
+        previous_error = ''
+        for attempt in range(retry_limit + 1):
+            payload = (dict(outline_payload, previous_validation_error=previous_error,
+                            repair_instruction=(
+                                'Python rejected the previous outline. Correct the precise '
+                                'validation error; keep unchanged user facts and clip windows. '
+                                'Return the full JSON with every required index.'
+                            )) if previous_error and bonsai_retry else
+                       dict(outline_payload, previous_validation_error=previous_error)
+                       if previous_error else outline_payload)
+            label = ('outline' if attempt == 0 else
+                     f'outline_retry_{attempt}' if bonsai_retry else 'outline_retry')
+            try:
+                outline = direct(outline_system, payload, label)
+                beats = _outline_beats(outline, required_indices)
+                setup = _visual(outline.get('setup', ''), 'setup', req, count, False)
+                authored_roles = role_pictures(effective_setup)
+                for role, picture in role_pictures(setup).items():
+                    if role in authored_roles and authored_roles[role] != picture:
+                        raise SceneStateError(f'全曲大綱改動了共同設定的 {role} 圖片綁定。')
+                # Validate every event and cast key BEFORE persisting the outline.
+                planned_beats = [
+                    fix_cast_labels(_visual(beat.get('event'), 'event', req, count),
+                                    names, pictures_by_name) for beat in beats
+                ]
+                planned_keys = [_beat_keys(beat, req, count) for beat in beats]
+                for keys in planned_keys:
+                    if keys.get('cast'):
+                        keys['cast'] = fix_cast_labels(keys['cast'], names, pictures_by_name)
+                # User-authored role bindings outrank any model restatement.
+                if authored_roles or bindings:
+                    setup = ''
+                break
+            except (ValueError, RuntimeError) as error:
+                if not bonsai_retry and not isinstance(error, SceneStateError):
+                    raise
+                if cancelled and cancelled():
+                    raise InterruptedError('已停止全曲導演。') from error
+                if attempt >= retry_limit:
+                    if bonsai_retry:
+                        raise SceneStateError(
+                            f'Bonsai 27B 全曲大綱已重試 {BONSAI_RETRY_LIMIT} 次，'
+                            f'Python 仍退稿：{error}'
+                        ) from error
+                    raise
+                previous_error = str(error)[:1500]
+                record_retry('outline', attempt + 1, error)
+        state['beats'] = planned_beats
+        state['beat_keys'] = planned_keys
         state['setup'] = '\n\n'.join(filter(None, (effective_setup, setup)))
         if _note(outline.get('notebook')):
             state['notebook'].append({'after': 'outline', 'text': _note(outline.get('notebook'))})
@@ -1072,7 +1129,7 @@ def _stream_shots(cfg, req, segments, originals, work, rewrite, task, fingerprin
         group_start = (len(accepted) // group_size) * group_size
         for group_start in range(group_start, len(segments), group_size):
             stop = min(group_start + group_size, len(segments))
-            for attempt in range(2):
+            for attempt in range(retry_limit + 1):
                 start = len(accepted)
                 if start == stop:
                     break
@@ -1093,7 +1150,14 @@ def _stream_shots(cfg, req, segments, originals, work, rewrite, task, fingerprin
                     local_task['creative_library'] = library
                 if state['last_error']:
                     local_task['previous_validation_error'] = state['last_error']
-                stream = _ClipStream(accept, len(windows))
+                    if bonsai_retry:
+                        local_task['repair_instruction'] = (
+                            'Python rejected or interrupted the preceding delivery. '
+                            'Read previous_validation_error. Write ONLY required_clip_indices '
+                            'from this payload, with local shot times starting at zero. '
+                            'Do not rewrite accepted clips; incoming_handoff is authoritative.'
+                        )
+                stream = _ClipStream(accept, len(windows), defer_validation=bonsai_retry)
                 try:
                     delivery = direct(_slot_system(), local_task,
                                       f'slots_{start + 1:02d}_{stop:02d}',
@@ -1111,13 +1175,24 @@ def _stream_shots(cfg, req, segments, originals, work, rewrite, task, fingerprin
                             f'35B 提早交稿，已存 {len(accepted)}/{len(segments)} 槽'
                         )
                     break
-                except DraftStreamInterrupted as error:
+                except (DraftStreamInterrupted, ValueError, RuntimeError) as error:
+                    if not bonsai_retry and not isinstance(error, DraftStreamInterrupted):
+                        raise
+                    if cancelled and cancelled():
+                        raise InterruptedError('已停止全曲導演。') from error
                     if len(accepted) == stop:
                         break
                     number = len(accepted) + 1
-                    if attempt:
+                    if attempt >= retry_limit:
+                        if bonsai_retry:
+                            raise SceneStateError(
+                                f'Bonsai 27B 全曲分鏡已重試 {BONSAI_RETRY_LIMIT} 次，'
+                                f'第 {number} 槽仍未通過 Python 驗稿：{error}。'
+                                f'已驗收前 {number - 1} 槽保留，可從此槽續跑。'
+                            ) from error
                         raise SceneStateError(f'{error}。可從第 {number} 槽續跑。') from error
-                    state['last_error'] = str(error)[:1000]
+                    state['last_error'] = str(error)[:1500 if bonsai_retry else 1000]
+                    record_retry('shots', attempt + 1, error)
                     save()
     except (ValueError, RuntimeError) as error:
         state['last_error'] = str(error)[:1000]
