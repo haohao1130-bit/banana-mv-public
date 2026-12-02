@@ -1,11 +1,12 @@
 """Batch H3 6-section prompt pre-writing and whole-song 27B Thinking scan."""
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
 from banana_mv import director35, dual_director, whole_song
-from banana_mv.scene_state import SceneStateError, parse_object
+from banana_mv.scene_state import SceneStateError, atomic_json, parse_object
 
 BATCH_SIZE = 3
 SCAN_CONTEXT_LIMIT = 32704
@@ -174,42 +175,71 @@ def scan_and_repair_whole_song(
     if not segments:
         return {'status': 'skipped', 'issues': [], 'repaired_clips': []}
 
-    if write_state:
-        job['batch_h3_progress'] = {
-            'phase': 'scanning',
-            'completed': len(segments),
-            'total': len(job['segments']),
-        }
-        write_state(job)
+    checkpoint_path = work / 'whole_song_scan_checkpoint.json'
+    try:
+        checkpoint = json.loads(checkpoint_path.read_text(encoding='utf-8'))
+    except (FileNotFoundError, ValueError):
+        checkpoint = {}
+    prior_repairs = checkpoint.get('repairs', {})
+    scan_segments = []
+    for seg in segments:
+        repaired = prior_repairs.get(str(seg['index']))
+        if repaired and seg['prompt'] == repaired['result']:
+            seg = dict(seg, prompt=repaired['original'])
+        scan_segments.append(seg)
 
-    scan_prompt = _build_scan_prompt(segments)
-    issues: list[dict] = []
-    # Chunk into overlapping windows so input tokens stay safely under ~16K input cap (32K - 16K output).
-    if len(segments) > 3 or len(scan_prompt) > 24000:
-        window_size = 3
-        step = 2
-        seen_clips = set()
-        for start in range(0, len(segments), step):
-            if cancelled and cancelled():
-                raise InterruptedError('已停止 27B 全曲掃描。')
-            chunk = segments[start:start + window_size]
-            for issue in _run_scan_call(cfg, rewrite, job['id'], _build_scan_prompt(chunk)):
-                idx = issue.get('clip_index')
-                if idx not in seen_clips:
-                    seen_clips.add(idx)
-                    issues.append(issue)
+    scan_prompt = _build_scan_prompt(scan_segments)
+    fingerprint = hashlib.sha256(scan_prompt.encode('utf-8')).hexdigest()
+    if checkpoint.get('fingerprint') != fingerprint:
+        checkpoint = {'fingerprint': fingerprint, 'batches': [], 'repairs': {}}
+    if len(scan_segments) > 3 or (len(scan_segments) > 1 and len(scan_prompt) > 24000):
+        # Keep one overlapping clip for boundary checks, omitting a redundant
+        # final window when its only clip was already in the previous window.
+        windows = [scan_segments[start:start + 3] for start in range(0, len(scan_segments) - 1, 2)]
     else:
-        issues = _run_scan_call(cfg, rewrite, job['id'], scan_prompt)
+        windows = [scan_segments]
 
+    def report_progress(phase, **fields):
+        if write_state:
+            job['batch_h3_progress'] = {'phase': phase, **fields}
+            write_state(job)
+
+    batches = checkpoint['batches']
+    for number, chunk in enumerate(windows):
+        if cancelled and cancelled():
+            raise InterruptedError('已停止 27B 全曲掃描。')
+        if number < len(batches):
+            continue
+        report_progress('scanning', completed=number, total=len(windows),
+                        current_clip=chunk[0]['index'] + 1, last_clip=chunk[-1]['index'] + 1)
+        indices = {seg['index'] for seg in chunk}
+        result = _run_scan_call(cfg, rewrite, job['id'], _build_scan_prompt(chunk))
+        batches.append([issue for issue in result
+                        if type(issue['clip_index']) is int and issue['clip_index'] in indices])
+        atomic_json(checkpoint_path, checkpoint)
+
+    issues_by_clip = {}
+    for batch in batches:
+        for issue in batch:
+            issues_by_clip.setdefault(issue['clip_index'], issue)
+    issues = list(issues_by_clip.values())
     repaired_clips: list[int] = []
-    seg_by_idx = {s['index']: s for s in job['segments']}
-    for issue in issues:
+    seg_by_idx = {s['index']: s for s in segments}
+    originals_by_idx = {s['index']: s['prompt'] for s in scan_segments}
+    for number, issue in enumerate(issues):
         if cancelled and cancelled():
             raise InterruptedError('已停止 27B 全曲修補。')
-        idx = issue.get('clip_index')
-        seg = seg_by_idx.get(idx)
-        if seg is None:
+        idx = issue['clip_index']
+        seg = seg_by_idx[idx]
+        saved = checkpoint['repairs'].get(str(idx))
+        if saved:
+            seg['prompt'] = saved['result']
+            path = _segment_prompt_path(work, idx)
+            if not path.is_file() or path.read_text(encoding='utf-8') != saved['result']:
+                path.write_text(saved['result'], encoding='utf-8')
+            repaired_clips.append(idx)
             continue
+        report_progress('repairing', completed=number, total=len(issues), current_clip=idx + 1)
         reason = str(issue.get('reason', '')).strip()
         fixed_facts = str(issue.get('fixed_facts', '')).strip()
         has_tail = _is_continuation(req.get('mode', '')) and idx > 0
@@ -223,6 +253,8 @@ def scan_and_repair_whole_song(
         repaired_prompt = dual_director.native_segment(
             req, repair_seg, original, has_tail, cfg, rewrite, progress=progress,
         )
+        checkpoint['repairs'][str(idx)] = {'original': originals_by_idx[idx], 'result': repaired_prompt}
+        atomic_json(checkpoint_path, checkpoint)
         seg['prompt'] = repaired_prompt
         _segment_prompt_path(work, idx).write_text(repaired_prompt, encoding='utf-8')
         repaired_clips.append(idx)

@@ -761,6 +761,7 @@ def worker(job, cfg, original, song, drive):
                             song_cfg, job, original, work, backend.rewrite_local,
                             write_state=write_state, cancelled=cancelled, progress=rewrite_progress,
                         )
+                        job.pop('whole_song_scan', None)
                         job['status'] = 'scanning_h3'; write_state(job)
                         batch_h3.scan_and_repair_whole_song(
                             song_cfg, job, original, work, backend.rewrite_local,
@@ -827,7 +828,8 @@ def worker(job, cfg, original, song, drive):
             write_state(job);return
         if (job['request'].get('single_director_27b')
                 and not job['request'].get('prompt_source_job')
-                and any(not s.get('prompt') or s.get('refresh_prompt') for s in job['segments'])):
+                and (not job.get('whole_song_scan')
+                     or any(not s.get('prompt') or s.get('refresh_prompt') for s in job['segments']))):
             from banana_mv import batch_h3, director35
             with director35.warm_session(cfg, lambda: job['id'] in CANCEL, unload_on_success=True) as song_cfg:
                 job['status'] = 'prewriting_h3'; write_state(job)
@@ -835,6 +837,7 @@ def worker(job, cfg, original, song, drive):
                     song_cfg, job, original, work, backend.rewrite_local,
                     write_state=write_state, cancelled=lambda: job['id'] in CANCEL, progress=rewrite_progress,
                 )
+                job.pop('whole_song_scan', None)
                 job['status'] = 'scanning_h3'; write_state(job)
                 batch_h3.scan_and_repair_whole_song(
                     song_cfg, job, original, work, backend.rewrite_local,
@@ -1768,7 +1771,8 @@ def resume(job_id,rewrite_retries=None):
                 seg.pop('interrupted_render',None)
                 if missing and is_continuation(job['request']['mode']):
                     seg.pop('prompt_id',None)
-                    seg['refresh_prompt']=True
+                    if not req.get('single_director_27b'):
+                        seg['refresh_prompt']=True
                 missing=True
             else:
                 seg['status']='done'
