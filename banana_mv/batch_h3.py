@@ -146,12 +146,13 @@ def _build_scan_prompt(segments: list[dict]) -> str:
     )
 
 
-def _run_scan_call(cfg: dict, rewrite, prompt: str) -> list[dict]:
+def _run_scan_call(cfg: dict, rewrite, job_id: str, prompt: str) -> list[dict]:
     scan_cfg = dict(cfg, rewriter=dict(cfg.get('rewriter', {}), thinking=True))
     raw = rewrite(
         scan_cfg,
         'You are a strict, objective MV continuity auditor. Output valid JSON only.',
         prompt,
+        job_id,
     )
     parsed = parse_object(raw)
     issues = parsed.get('issues', [])
@@ -196,13 +197,13 @@ def scan_and_repair_whole_song(
             if cancelled and cancelled():
                 raise InterruptedError('已停止 27B 全曲掃描。')
             chunk = segments[start:start + window_size]
-            for issue in _run_scan_call(cfg, rewrite, _build_scan_prompt(chunk)):
+            for issue in _run_scan_call(cfg, rewrite, job['id'], _build_scan_prompt(chunk)):
                 idx = issue.get('clip_index')
                 if idx not in seen_clips:
                     seen_clips.add(idx)
                     issues.append(issue)
     else:
-        issues = _run_scan_call(cfg, rewrite, scan_prompt)
+        issues = _run_scan_call(cfg, rewrite, job['id'], scan_prompt)
 
     repaired_clips: list[int] = []
     seg_by_idx = {s['index']: s for s in job['segments']}
