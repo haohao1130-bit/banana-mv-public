@@ -32,7 +32,7 @@ class BatchH3Tests(unittest.TestCase):
             }
             calls = []
 
-            def fake_native(req, seg, original, tail, cfg, rewrite, progress=None):
+            def fake_native(req, seg, original, tail, cfg, rewrite, progress=None, cancelled=None):
                 calls.append((seg['index'], tail))
                 return f'H3 prompt {seg["index"]}'
 
@@ -61,7 +61,7 @@ class BatchH3Tests(unittest.TestCase):
             segments = _make_segments(3)
             job = {'id': 'job_fb', 'request': {'mode': 'chain5'}, 'segments': segments}
 
-            def fake_native(req, seg, original, tail, cfg, rewrite, progress=None):
+            def fake_native(req, seg, original, tail, cfg, rewrite, progress=None, cancelled=None):
                 if seg['index'] == 1:
                     raise RuntimeError('27B timeout')
                 return f'ok {seg["index"]}'
