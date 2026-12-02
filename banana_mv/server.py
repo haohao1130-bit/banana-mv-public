@@ -1292,7 +1292,7 @@ def start(req):
     fallback_prompt(req['prompt'], False, '', len(images))
     images_comfy = [img['comfy_name'] for img in images]
     options = graph_options(req, plan[0]['seconds'])
-    if req['plan_review'] and req.get('rewrite', True):
+    if req['plan_review'] and req.get('rewrite', True) and not req.get('single_director_27b'):
         graph = {'encoder': {'class_type': 'CLIPLoader', 'inputs': {'clip_name': cfg['rewriter']['model']}},
                  'generate': {'class_type': 'TextGenerate', 'inputs': {}}}
         if options['h3_nvfp4']:
@@ -1381,7 +1381,13 @@ def open_furnace(job_id,revision):
         if any(s.get('prompt_id') or s.get('prompt') or s.get('status')=='done' for s in job['segments']):
             raise ValueError('此專案已有開拍內容，不能重複確認丹方。')
         req = job['request']
-        cfg=backend.project_config(dict(req, director_engine='9b') if req.get('whole_song_director') else req)
+        if req.get('single_director_27b'):
+            from banana_mv import director35
+            director35.unload_warm()  # Approval ends the planning server before per-clip 27B/H3.
+        cfg=backend.project_config(
+            dict(req, director_engine='9b')
+            if req.get('whole_song_director') and not req.get('single_director_27b')
+            else req)
         q=backend.comfy(cfg,'/queue')
         if q.get('queue_running') or q.get('queue_pending'):
             raise ValueError('ComfyUI 還有工作，請稍後開爐。')
@@ -1647,7 +1653,10 @@ def resume(job_id,rewrite_retries=None):
         req = job['request']
         saved_full_plan = req.get('whole_song_director') and all(
             s.get('director_plan', {}).get('shots') for s in job['segments'])
-        cfg=backend.project_config(dict(req, director_engine='9b') if saved_full_plan else req)
+        cfg=backend.project_config(
+            dict(req, director_engine='9b')
+            if saved_full_plan and not req.get('single_director_27b')
+            else req)
         queue=backend.comfy(cfg,'/queue')
         if queue.get('queue_running') or queue.get('queue_pending'):
             raise ValueError('ComfyUI 仍在執行工作，請等佇列清空再續跑。')
