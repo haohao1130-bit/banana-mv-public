@@ -86,7 +86,7 @@ def prewrite_all_h3_prompts(
                 # Pass tail=True/False so native_segment knows whether <Picture 1> is
                 # the preceding frame and shifts character pictures by +1.
                 prompt = dual_director.native_segment(
-                    req, seg, original, has_tail, cfg, rewrite, progress=progress,
+                    req, seg, original, has_tail, cfg, rewrite, progress=progress, cancelled=cancelled,
                 )
             except InterruptedError:
                 raise

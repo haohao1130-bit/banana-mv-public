@@ -212,7 +212,7 @@ def _replace_native_shot(original, revised, number):
     return original[:start] + new + original[stop:]
 
 
-def native_segment(req, segment, originals, tail, cfg, rewrite, progress=None):
+def native_segment(req, segment, originals, tail, cfg, rewrite, progress=None, cancelled=None):
     """Adapt a saved 35B slot to the existing native clip-writer contract."""
     from banana_mv.shoot_plan import write_shoot_prompt
     source = segment['director_plan']
@@ -260,7 +260,7 @@ def native_segment(req, segment, originals, tail, cfg, rewrite, progress=None):
         prompt = write_shoot_prompt(writer_cfg, local_req, candidate, originals, tail, rewrite, progress)
     except (ValueError, RuntimeError, OSError) as original_error:
         from banana_mv import services
-        if getattr(services, '_REWRITE_STOP', None) and services._REWRITE_STOP.is_set():
+        if (cancelled and cancelled()) or (getattr(services, '_REWRITE_STOP', None) and services._REWRITE_STOP.is_set()):
             raise InterruptedError('已停止 27B 寫稿。') from original_error
         if not single_27b:
             raise
