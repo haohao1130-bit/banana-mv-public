@@ -167,6 +167,20 @@ TOOLS = [
             },
         },
     },
+    {
+        'type': 'function',
+        'function': {
+            'name': 'inspect_handoff_frame',
+            'description': '（預留視覺接鏡介面）檢查上一段尾幀圖片的人物姿態與光線，確保下一鏡動作無縫延續。',
+            'parameters': {
+                'type': 'object',
+                'properties': {
+                    'image_path': {'type': 'string'},
+                },
+                'required': ['image_path'],
+            },
+        },
+    },
 ]
 
 
@@ -198,7 +212,33 @@ def run_tool(name, arguments):
             'index': director_examples.reference_index(),
             'matched_example': ex,
         }
+    if name == 'inspect_handoff_frame':
+        return {
+            'status': 'reserved',
+            'image_path': str(args.get('image_path', '')),
+            'note': '尾幀視覺檢查介面已預留，將於接續模式視覺審片階段掛載 mmproj。',
+        }
     return {'error': f'未知工具：{name}'}
+
+
+def merge_segment_loras(base_loras, override):
+    """Safely clamp per-segment LoRA strength overrides within LORA_LIBRARY bounds."""
+    merged = {k: dict(v) for k, v in (base_loras or {}).items() if isinstance(v, dict)}
+    if not isinstance(override, dict):
+        return merged
+    for key, spec in override.items():
+        if key not in LORA_LIBRARY or not isinstance(spec, dict):
+            continue
+        lo, hi = LORA_LIBRARY[key]['strength_range']
+        target = dict(merged.get(key, {}))
+        if 'enabled' in spec:
+            target['enabled'] = bool(spec['enabled'])
+        if 'strength' in spec and isinstance(spec['strength'], (int, float)):
+            target['strength'] = round(max(lo, min(hi, float(spec['strength']))), 2)
+        if 'trigger' in spec and isinstance(spec['trigger'], str):
+            target['trigger'] = spec['trigger']
+        merged[key] = target
+    return merged
 
 
 def _chat_once(lab, messages, *, tools=None, max_tokens=1536, seed=42):

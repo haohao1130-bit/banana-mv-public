@@ -229,6 +229,16 @@ class DirectorAgentTests(unittest.TestCase):
         ex = director_agent.run_tool('query_shot_examples', {'tag': 'kung fu'})
         self.assertIn('matched_example', ex)
 
+        frame = director_agent.run_tool('inspect_handoff_frame', {'image_path': '00_last.png'})
+        self.assertEqual(frame['status'], 'reserved')
+
+        merged = director_agent.merge_segment_loras(
+            {'beat_sync': {'enabled': True, 'strength': 1.0}},
+            {'beat_sync': {'enabled': True, 'strength': 2.5}, 'unknown_lora': {'enabled': True}},
+        )
+        self.assertEqual(merged['beat_sync']['strength'], 1.4)
+        self.assertNotIn('unknown_lora', merged)
+
     def test_gather_director_brief_executes_tool_calls_and_returns_note(self):
         from banana_mv import director_agent
 
