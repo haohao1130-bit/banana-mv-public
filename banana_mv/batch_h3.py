@@ -149,7 +149,7 @@ def _run_scan_call(cfg: dict, rewrite, job_id: str, prompt: str) -> list[dict]:
     raw = rewrite(
         scan_cfg,
         'You are a strict, objective MV continuity auditor. Output valid JSON only.',
-        prompt,
+        [('text', prompt)],
         job_id,
     )
     parsed = parse_object(raw)
