@@ -11,6 +11,7 @@ from banana_mv.scene_state import SceneStateError, atomic_json, parse_object
 BATCH_SIZE = 3
 SCAN_CONTEXT_LIMIT = 32704
 SCAN_OUTPUT_RESERVE = 4096
+SCAN_REPAIR_VERSION = 2  # Invalidates checkpoints that accepted a rewrite without confirming repair.
 
 
 def _is_continuation(mode: str) -> bool:
@@ -124,7 +125,7 @@ def _build_scan_prompt(segments: list[dict]) -> str:
         plan = seg.get('director_plan') or {}
         items.append({
             'clip_index': seg['index'],
-            'time_window': f"{seg.get('start', 0):.2f}s - {seg.get('end', 0):.2f}s",
+            'time_window': f"{seg.get('start', 0):.2f}s - {seg.get('start', 0) + seg.get('seconds', 0):.2f}s",
             'planned_shots': whole_song.shot_text(plan.get('shots', []), include_bindings=True)
             if plan.get('shots') else plan.get('event', ''),
             'h3_prompt': seg.get('prompt', ''),
@@ -190,8 +191,9 @@ def scan_and_repair_whole_song(
 
     scan_prompt = _build_scan_prompt(scan_segments)
     fingerprint = hashlib.sha256(scan_prompt.encode('utf-8')).hexdigest()
-    if checkpoint.get('fingerprint') != fingerprint:
-        checkpoint = {'fingerprint': fingerprint, 'batches': [], 'repairs': {}}
+    if checkpoint.get('fingerprint') != fingerprint or checkpoint.get('repair_version') != SCAN_REPAIR_VERSION:
+        checkpoint = {'fingerprint': fingerprint, 'repair_version': SCAN_REPAIR_VERSION,
+                      'batches': [], 'repairs': {}}
     if len(scan_segments) > 3 or (len(scan_segments) > 1 and len(scan_prompt) > 24000):
         # Keep one overlapping clip for boundary checks, omitting a redundant
         # final window when its only clip was already in the previous window.
@@ -221,27 +223,29 @@ def scan_and_repair_whole_song(
     issues_by_clip = {}
     for batch in batches:
         for issue in batch:
-            issues_by_clip.setdefault(issue['clip_index'], issue)
-    issues = list(issues_by_clip.values())
+            issues_by_clip.setdefault(issue['clip_index'], []).append(issue)
+    # Keep independent findings from overlapping scan windows. A segment may
+    # violate both its picture binding and an adjacent shot transition.
+    issues = [issue for batch in batches for issue in batch]
     repaired_clips: list[int] = []
     seg_by_idx = {s['index']: s for s in segments}
     originals_by_idx = {s['index']: s['prompt'] for s in scan_segments}
-    for number, issue in enumerate(issues):
+    for number, idx in enumerate(issues_by_clip):
         if cancelled and cancelled():
             raise InterruptedError('已停止 27B 全曲修補。')
-        idx = issue['clip_index']
         seg = seg_by_idx[idx]
         saved = checkpoint['repairs'].get(str(idx))
-        if saved:
+        if saved and saved.get('verified'):
             seg['prompt'] = saved['result']
             path = _segment_prompt_path(work, idx)
             if not path.is_file() or path.read_text(encoding='utf-8') != saved['result']:
                 path.write_text(saved['result'], encoding='utf-8')
             repaired_clips.append(idx)
             continue
-        report_progress('repairing', completed=number, total=len(issues), current_clip=idx + 1)
-        reason = str(issue.get('reason', '')).strip()
-        fixed_facts = str(issue.get('fixed_facts', '')).strip()
+        report_progress('repairing', completed=number, total=len(issues_by_clip), current_clip=idx + 1)
+        findings = issues_by_clip[idx]
+        reason = '\n'.join(f"{number}. {item.get('reason', '')}" for number, item in enumerate(findings, 1))
+        fixed_facts = '\n'.join(f"{number}. {item.get('fixed_facts', '')}" for number, item in enumerate(findings, 1))
         has_tail = _is_continuation(req.get('mode', '')) and idx > 0
         repair_seg = dict(
             seg,
@@ -253,7 +257,21 @@ def scan_and_repair_whole_song(
         repaired_prompt = dual_director.native_segment(
             req, repair_seg, original, has_tail, cfg, rewrite, progress=progress,
         )
-        checkpoint['repairs'][str(idx)] = {'original': originals_by_idx[idx], 'result': repaired_prompt}
+        if repaired_prompt.strip() == originals_by_idx[idx].strip():
+            raise SceneStateError(
+                f'ACT {idx + 1:02d} 27B 掃描指出問題，但修稿與原稿完全相同；停止標記已修復。'
+            )
+        # Verify the actual rewritten H3 against neighboring ACTs, not the
+        # writer's self-declared success. Preserve the original until approved.
+        check_chunk = [dict(other, prompt=repaired_prompt if other['index'] == idx else other['prompt'])
+                       for other in segments if abs(other['index'] - idx) <= 1]
+        remaining = _run_scan_call(cfg, rewrite, job['id'], _build_scan_prompt(check_chunk))
+        unresolved = [item for item in remaining if item.get('clip_index') == idx]
+        if unresolved:
+            problems = '; '.join(str(item.get('reason', '')) for item in unresolved)
+            raise SceneStateError(f'ACT {idx + 1:02d} 修稿後 27B 再掃描仍有問題：{problems[:600]}')
+        checkpoint['repairs'][str(idx)] = {'original': originals_by_idx[idx], 'result': repaired_prompt,
+                                           'verified': True}
         atomic_json(checkpoint_path, checkpoint)
         seg['prompt'] = repaired_prompt
         _segment_prompt_path(work, idx).write_text(repaired_prompt, encoding='utf-8')
