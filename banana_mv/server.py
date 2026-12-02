@@ -1012,7 +1012,9 @@ def worker(job, cfg, original, song, drive):
             wf['16']['inputs']['filename_prefix']=f'BananaMV/{job["id"]}/{i:02d}_v1'
             preflight(cfg,wf)
             (work/f'{i:02d}_workflow_v1.json').write_text(json.dumps(wf,ensure_ascii=False,indent=2),encoding='utf-8')
-            seg['status']='generating'; write_state(job)
+            job['status'] = 'running'
+            seg['status'] = 'generating'
+            write_state(job)
             entry = None
             if (job.get('resuming') and seg.get('prompt_id') and
                 (ledger is None or seg.get('scene_state_prompt_sha256')==scene_digest(prompt))):
