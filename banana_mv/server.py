@@ -19,7 +19,7 @@ if __name__=='__main__':
     sys.modules['banana_mv.server']=sys.modules[__name__]
 from banana_mv.director import director_prompt
 from banana_mv import anti_jelly
-from banana_mv.core import (FPS, H3_NVFP4_MODEL, H3_REF2VA_TURBO_LORA, ACTION_LORA_FILES, DANCE_LORA_SPECS, action_lora_mounts,
+from banana_mv.core import (FPS, ACTION_LORA_FILES, DANCE_LORA_SPECS, action_lora_mounts,
                             action_loras_for_segment, align_frames, assemble, audio_window, build_workflow, dimensions,
                             duration, enforce_face_identity, fallback_prompt, last_frame, last_frames,
                             output_dimensions, reference_images, segments, trim_video, probe,
@@ -199,10 +199,6 @@ def preflight(cfg, graph):
             if isinstance(choices,list) and n['inputs'][name] not in choices:
                 if name == 'attention':
                     raise ValueError('Kitchen INT8 注意力不可用，請重跑安裝並重啟，或關閉注意力加速。')
-                if name == 'unet_name' and n['inputs'][name] == H3_NVFP4_MODEL:
-                    raise ValueError(r'ComfyUI 找不到 H3 NVFP4。請執行一鍵安裝包或將模型放到 F:\AI\Models\diffusion_models，再重啟 ComfyUI。')
-                if name == 'lora_name' and n['inputs'][name] == H3_REF2VA_TURBO_LORA:
-                    raise ValueError(r'ComfyUI 找不到 Ref2VA Turbo LoRA。請執行 Install_H3_Ref2VA_Turbo8.bat，把檔案裝到 F:\AI\Models\loras，再重啟 ComfyUI。')
                 if name == 'lora_name' and n['inputs'][name] in (ACTION_LORA_FILES['fight_flow'], ACTION_LORA_FILES['repair_v2']):
                     raise ValueError('ComfyUI 找不到動作 LoRA：' + n['inputs'][name] +
                                      r'。請執行 tools\install_action_loras.py，或放到 F:\AI\Models\loras 後重啟 ComfyUI；'
@@ -244,16 +240,9 @@ def graph_options(req, seconds, segment=None, *, edited_prompt=False):
         repair_sage = False
     if repair:
         anti_jelly.validate_request(req, local5070=backend.PORT == 8193)
-    h3_nvfp4 = req.get('h3_nvfp4', False)
-    h3_ref2va_turbo = req.get('h3_ref2va_turbo', False)
     steps = req.get('sampling_steps', 10)
-    if h3_ref2va_turbo and (not h3_nvfp4 or steps != 8):
-        raise ValueError('Ref2VA Turbo 須搭配 NVFP4 並使用 8 步。')
-    allowed_steps = (4, 6, 8, 10) if h3_nvfp4 else (4, 6, 8, 10, 12)
-    if isinstance(steps, bool) or steps not in allowed_steps:
-        model = 'H3 NVFP4' if h3_nvfp4 else 'PRISM INT8'
-        supported = '、'.join(map(str, allowed_steps))
-        raise ValueError(f'{model} 採樣步數支援 {supported} 步。')
+    if isinstance(steps, bool) or steps not in (4, 6, 8, 10, 12):
+        raise ValueError('PRISM INT8 採樣步數支援 4、6、8、10、12 步。')
     native = {}
     if req.get('native_sound'):
         cues = req.get('native_sound_cues')
@@ -264,7 +253,7 @@ def graph_options(req, seconds, segment=None, *, edited_prompt=False):
             native['native_sound'] = True
             if segment is not None and req.get('rewrite', True) and not edited_prompt:
                 native['native_sound_event'] = segment.get('director_plan', {}).get('event')
-    return {'steps': int(steps), 'h3_nvfp4': h3_nvfp4, 'h3_ref2va_turbo': h3_ref2va_turbo,
+    return {'steps': int(steps),
             'acceleration': req.get('acceleration', True),
             'kitchen_attention': req.get('kitchen_attention',req.get('acceleration',True)),
             'sparse_attention': req.get('sparse_attention',req.get('acceleration',True)),
@@ -1253,6 +1242,8 @@ def route_director(req):
 
 def start(req):
     req = dict(req)
+    req.pop('h3_nvfp4', None)
+    req.pop('h3_ref2va_turbo', None)
     legacy_dual = req.pop('dual_director', False)
     if not isinstance(legacy_dual, bool):
         raise ValueError('舊版雙導演設定必須為布林值。')
@@ -1397,10 +1388,6 @@ def start(req):
     if req['plan_review'] and req.get('rewrite', True) and not req.get('single_director_27b'):
         graph = {'encoder': {'class_type': 'CLIPLoader', 'inputs': {'clip_name': cfg['rewriter']['model']}},
                  'generate': {'class_type': 'TextGenerate', 'inputs': {}}}
-        if options['h3_nvfp4']:
-            graph['unet'] = {'class_type': 'UNETLoader', 'inputs': {'unet_name': H3_NVFP4_MODEL}}
-        if options['h3_ref2va_turbo']:
-            graph['turbo'] = {'class_type': 'LoraLoaderModelOnly', 'inputs': {'lora_name': H3_REF2VA_TURBO_LORA}}
         for key, name, _ in action_lora_mounts(options['action_loras']) if 'action_loras' in options else ():
             graph['action_' + key] = {'class_type': 'LoraLoaderModelOnly', 'inputs': {'lora_name': name}}
     else:

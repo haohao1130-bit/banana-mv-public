@@ -1024,7 +1024,6 @@ $('aspect').addEventListener('change',renderSize);
 $('resolution').addEventListener('change',renderSize);
 $('fast-vsr').addEventListener('change',renderSize);
 renderSize();
-// NVFP4／Turbo 保留給舊專案續跑。
 // 動作 LoRA 控制台：三顆各自勾選、權重、觸發模式；送出的就是實際掛載值。
 const ACTION_TRIGGERS={combat:{none:'',prfight2:'prfight2.',prfight2_prfin1:'prfight2, prfin1.'},
   fight_flow:{unarmed:'Unarmed combat interaction.',melee:'Melee weapon interaction.',gunfu:'Gun-fu interaction.'}};
@@ -1178,7 +1177,7 @@ antiJellySparseBox.checked=r.anti_jelly_sparse===true;
 // Legacy attention settings remain on the saved job when resuming.
 antiJellySparseFinalBox.checked=r.anti_jelly_sparse_final===true;
 syncAntiJelly();
-$('sampling-steps').value=(!r.h3_nvfp4&&[10,12].includes(r.sampling_steps))?String(r.sampling_steps):'10';
+$('sampling-steps').value=([10,12].includes(r.sampling_steps))?String(r.sampling_steps):'10';
 $('resolution').value=Object.entries(sizePresets).find(([,sizes])=>sizes[$('aspect').value][0]===Number(r.width??j.output_size?.[0]??j.size?.[0]))?.[0]||'720p';   // 沒存寬度的舊專案當年預設 720P
 for(const item of selectedImages)if(item)URL.revokeObjectURL(item.url);selectedImages.fill(null);for(let n=1;n<=9;n++)$(n===1?'image':'image-'+n).value='';for(const key of ['song','vocal','effects'])$(key).value='';restoredAudio={};renderImages();renderRestoredAudio();try{const bound=await api('api/mv/rebind?id='+encodeURIComponent(id));(bound.images||[]).slice(0,9).forEach((item,i)=>{if(item)selectedImages[i]={id:item.id,url:'api/mv/reference?id='+encodeURIComponent(id)+'&image='+i,name:item.name};});for(const key of ['song','vocal','effects'])if(bound[key])restoredAudio[key]=bound[key];renderImages();renderRestoredAudio();}catch(e){}const referenceCount=j.sources?.images?.length||j.request?.image_ids?.length||1;for(let n=1;n<=Math.min(9,referenceCount);n++){if(selectedImages[n-1])continue;const reference=document.createElement('img');reference.src='api/mv/reference?id='+id+'&image='+(n-1);reference.alt='專案保存的圖片'+n;$('image-preview-'+n).append(reference);$('image-name-'+n).textContent='已保存的圖片'+n+'（續跑沿用；新任務請重新選圖）';}renderSize();busy(!['done','error','cancelled','interrupted','plan_ready'].includes(j.status));await poll();}
 $('refresh-projects').onclick=async()=>{try{await loadProjects();}catch(e){message(e.message);}};

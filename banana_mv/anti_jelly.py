@@ -10,7 +10,7 @@ SAGE_MODE = 'auto'
 
 
 def validate_request(request, *, local5070):
-    if not local5070 or request.get('h3_nvfp4') or request.get('native_sound'):
+    if not local5070 or request.get('native_sound'):
         raise ValueError('高速動態修復目前只支援本機 5070 的 PRISM INT8 原音軌工作流。')
 
 
@@ -77,8 +77,8 @@ def require_sage_capability(info):
         raise ValueError('H3 SageAttention 不可用：請更新 ComfyUI-KJNodes 並安裝相容的 SageAttention，重啟 ComfyUI，或取消 Sage 勾選。')
 
 
-def add_temporal_repair(graph, *, h3_nvfp4, native_sound, sparse_attention=False, sparse_final=False, sage_attention=False):
-    if h3_nvfp4 or native_sound:
+def add_temporal_repair(graph, *, native_sound, sparse_attention=False, sparse_final=False, sage_attention=False):
+    if native_sound:
         raise ValueError('高速動態修復目前只支援 PRISM INT8 的原音軌片段。')
 
     def node(kind, **inputs):

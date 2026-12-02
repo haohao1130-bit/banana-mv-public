@@ -14,8 +14,6 @@ MODELS = {
     'video_vae': 'minimax_h3_video_vae_int8_convrot.safetensors',
     'audio_vae': 'minimax_h3_audio_vae_fp32.safetensors',
 }
-H3_NVFP4_MODEL = 'minimax_h3_ref2va_pruned_nvfp4.safetensors'
-H3_REF2VA_TURBO_LORA = 'minimax_h3_ref2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors'
 MOTION_LORAS = {'combat': 'H3_Combat_V2.safetensors', 'repair': 'Motion_Repair.safetensors'}
 
 # 動作 LoRA 控制台（JOKER141）。新專案用 action_loras；沒有這欄的舊專案照舊用 motion_lora。
@@ -433,12 +431,10 @@ def build_workflow(image, audio, width, height, model_frames, prompt, seed,
                    first_frame=None, steps=8, *, acceleration=True, motion_lora=True,
                    director_mode='performance', intensity='high',
                    kitchen_attention=None, sparse_attention=None, guide_frames=None,
-                   native_sound=None, native_sound_event=None, h3_nvfp4=False, h3_ref2va_turbo=False,
+                   native_sound=None, native_sound_event=None,
                    action_loras=None, anti_jelly=False, anti_jelly_sparse=False,
                     anti_jelly_sparse_final=False, anti_jelly_sage=False, sage_attention=False):
     """Preserve source-audio sampling; optional model patches precede SigmaShift."""
-    if h3_ref2va_turbo and (not h3_nvfp4 or steps != 8):
-        raise ValueError('Ref2VA Turbo 須搭配 NVFP4 並使用 8 步。')
     if intensity not in ('normal', 'high', 'extreme'):
         raise ValueError('未知動作強度')
     # Legacy acceleration toggled both patches. Explicit fields override it independently.
@@ -454,7 +450,7 @@ def build_workflow(image, audio, width, height, model_frames, prompt, seed,
     images = reference_images(image, bool(first_frame))
     def node(kind, **inputs):
         return {'class_type': kind, 'inputs': inputs}
-    unet = H3_NVFP4_MODEL if h3_nvfp4 else MODELS['unet']
+    unet = MODELS['unet']
     w = {
         '1': node('UNETLoader', unet_name=unet, weight_dtype='default'),
         '2': node('CLIPLoader', clip_name=MODELS['clip'], type='minimax', device='default'),
@@ -502,11 +498,6 @@ def build_workflow(image, audio, width, height, model_frames, prompt, seed,
                                 vae=['3',0], image=previous, frame_idx=0)
         w['9']['inputs']['conditioning'] = ['guide_last5',0]
     model = ['1',0]
-    if h3_ref2va_turbo:
-        w['h3_ref2va_turbo'] = node('LoraLoaderModelOnly', model=model,
-                                   lora_name=H3_REF2VA_TURBO_LORA, strength_model=1.0)
-        model = ['h3_ref2va_turbo', 0]
-        w['8']['inputs']['shift_video'] = 6.0
     if action_loras is not None:
         # 動作 LoRA 控制台：一套入口，權重就是實際掛載值，不再乘強度倍率。
         loras = normalize_action_loras(action_loras)
@@ -567,7 +558,7 @@ def build_workflow(image, audio, width, height, model_frames, prompt, seed,
     if anti_jelly:
         from banana_mv.anti_jelly import add_temporal_repair
 
-        add_temporal_repair(w, h3_nvfp4=h3_nvfp4, native_sound=native_sound,
+        add_temporal_repair(w, native_sound=native_sound,
                             sparse_attention=anti_jelly_sparse, sparse_final=anti_jelly_sparse_final,
                             sage_attention=sage_attention or anti_jelly_sage)
     return w

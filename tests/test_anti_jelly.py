@@ -254,7 +254,10 @@ class TemporalRepairTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, '5070'):
                 server.graph_options({'anti_jelly': True}, 15)
         with patch.object(server.backend, 'PORT', 8193):
-            with self.assertRaisesRegex(ValueError, 'PRISM'):
-                server.graph_options({'anti_jelly': True, 'h3_nvfp4': True}, 15)
+            options = server.graph_options({'anti_jelly': True, 'h3_nvfp4': True,
+                                            'h3_ref2va_turbo': True, 'sampling_steps': 8}, 15)
+            self.assertTrue(options['anti_jelly'])
+            self.assertNotIn('h3_nvfp4', options)
+            self.assertNotIn('h3_ref2va_turbo', options)
             with self.assertRaisesRegex(ValueError, '布林'):
                 server.graph_options({'anti_jelly': 'false'}, 15)
