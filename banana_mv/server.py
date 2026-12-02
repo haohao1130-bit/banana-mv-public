@@ -665,6 +665,11 @@ def worker(job, cfg, original, song, drive):
         if job.get('resuming') and job['request'].get('director_schema')==6:
             from banana_mv.python_slots import refresh_stale_timed_plan
             refresh_stale_timed_plan(job,original,work)
+        if job.get('resuming') and job['request'].get('single_director_27b'):
+            for seg in job['segments']:
+                if (seg.get('prompt') and
+                        seg.get('prompt_profile', {}).get('source') == 'whole_song_native_27b'):
+                    seg.pop('refresh_prompt', None)
         approved_review=bool(job['request'].get('plan_review') and job.get('plan_approved'))
         if approved_review and job['plan_approved']!=plan_revision(job):
             raise ValueError('已確認丹方與保存內容不一致，停止開爐，請重新檢查專案。')
@@ -837,12 +842,13 @@ def worker(job, cfg, original, song, drive):
                     song_cfg, job, original, work, backend.rewrite_local,
                     write_state=write_state, cancelled=lambda: job['id'] in CANCEL, progress=rewrite_progress,
                 )
-                job.pop('whole_song_scan', None)
-                job['status'] = 'scanning_h3'; write_state(job)
-                batch_h3.scan_and_repair_whole_song(
-                    song_cfg, job, original, work, backend.rewrite_local,
-                    write_state=write_state, cancelled=lambda: job['id'] in CANCEL, progress=rewrite_progress,
-                )
+                if not job.get('continuation_generation'):
+                    job.pop('whole_song_scan', None)
+                    job['status'] = 'scanning_h3'; write_state(job)
+                    batch_h3.scan_and_repair_whole_song(
+                        song_cfg, job, original, work, backend.rewrite_local,
+                        write_state=write_state, cancelled=lambda: job['id'] in CANCEL, progress=rewrite_progress,
+                    )
                 job['_deferred_9b_segments'] = [s['index'] for s in deferred_9b]
         if job['id'] in CANCEL:
             job['status']='cancelled'; write_state(job); return

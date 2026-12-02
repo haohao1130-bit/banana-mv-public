@@ -1074,6 +1074,29 @@ class TakeTests(unittest.TestCase):
         self.assertTrue((self.work/'02_part_v1.mp4').is_file())
         self.assertTrue((self.work/'03_part_v1.mp4').is_file())
 
+    def test_27b_cascade_reuses_saved_prompts_with_new_tails(self):
+        self.job['request'].update(mode='chain', director_schema=6,
+                                   whole_song_director=True, single_director_27b=True)
+        app.write_state(self.job)
+        takes.retake(self.job['id'], [1])
+        job=self.run_background()
+        candidate=job['segments'][1]['takes'][-1]['id']
+        takes.select_take(job['id'], 1, candidate)
+        saved_prompts=[takes.existing_file(job,i,'original','prompt.txt').read_text()
+                       for i in (2,3)]
+        app.last_frame.reset_mock()
+        with patch.object(app, 'local_prompt', side_effect=AssertionError('saved prompt rewritten')) as rewrite:
+            takes.continue_from_take(job['id'], 1, candidate, 'cascade')
+            job=self.run_background()
+        self.assertEqual(job['status'], 'done')
+        rewrite.assert_not_called()
+        selected=[job['segments'][i]['selected_take'] for i in (2,3)]
+        for i, take, prompt in zip((2,3), selected, saved_prompts):
+            self.assertEqual(takes.existing_file(job,i,take,'prompt.txt').read_text(), prompt)
+        self.assertEqual([call.args[0] for call in app.last_frame.call_args_list],
+                         [takes.take_file(job,1,candidate,'part.mp4'),
+                          takes.take_file(job,2,selected[0],'part.mp4')])
+
     def test_cascade_with_unfinished_tail_adopts_new_chain_before_resume(self):
         self.job['request'].update(mode='chain',director_schema=6,rewrite=True)
         self.cfg['rewriter']={'model':'fake'}

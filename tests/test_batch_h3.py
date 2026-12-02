@@ -47,10 +47,17 @@ class BatchH3Tests(unittest.TestCase):
             self.assertEqual(segments[16]['prompt_profile']['batch_index'], 5)
             self.assertTrue((work / '16_prompt_v1.txt').is_file())
 
-            # Resume: mark clip 16 for refresh only
+            # An older continuation may flag a saved prompt for refresh.
             job['resuming'] = True
             segments[16]['refresh_prompt'] = True
             calls.clear()
+            with mock.patch.object(batch_h3.dual_director, 'native_segment', side_effect=fake_native):
+                batch_h3.prewrite_all_h3_prompts({}, job, ['a.png'], work, None)
+            self.assertEqual(calls, [])
+            self.assertEqual(segments[16]['prompt'], 'H3 prompt 16')
+
+            (work / '16_prompt_v1.txt').unlink()
+            segments[16].pop('prompt')
             with mock.patch.object(batch_h3.dual_director, 'native_segment', side_effect=fake_native):
                 batch_h3.prewrite_all_h3_prompts({}, job, ['a.png'], work, None)
             self.assertEqual([idx for idx, _ in calls], [16])
@@ -87,6 +94,8 @@ class BatchH3Tests(unittest.TestCase):
             self.assertEqual(report['repaired_clips'], [])
             self.assertEqual(segments[2]['prompt'], 'original 2')
 
+            # Run a new scan so it does not resume the clean checkpoint.
+            (work / "whole_song_scan_checkpoint.json").unlink()
             # Targeted repair fixes only flagged clip 2
             scan_json = json.dumps({
                 'issues': [{
