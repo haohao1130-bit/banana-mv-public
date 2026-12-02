@@ -889,10 +889,12 @@ def worker(job, cfg, original, song, drive):
                 # Reuse an existing V2 prompt only when its opening lineage is
                 # unchanged. Never reuse a V1 appended-detail prompt.
                 if (job.get('resuming') and saved.is_file() and not seg.get('refresh_prompt')
-                        and seg.get('prompt_profile', {}).get('source') == 'dual_director_native_9b'
-                        and (job['request'].get('director_engine') != 'bonsai-27b'
-                             or seg.get('director_agent_audit', {}).get('status')
-                             in ('approved', 'revised', 'unavailable'))):
+                        and (seg.get('prompt_profile', {}).get('source') == 'whole_song_native_27b'
+                             if job['request'].get('single_director_27b')
+                             else seg.get('prompt_profile', {}).get('source') == 'dual_director_native_9b'
+                             and (job['request'].get('director_engine') != 'bonsai-27b'
+                                  or seg.get('director_agent_audit', {}).get('status')
+                                  in ('approved', 'revised', 'unavailable')))):
                     from banana_mv.core import normalize_mv_prompt
                     prompt=normalize_mv_prompt(saved.read_text(encoding='utf-8'),len(original)+int(bool(tail)))
                 else:
@@ -1118,7 +1120,15 @@ def route_director(req):
         return req
     from banana_mv import director35
     if engine == 'bonsai-27b':
-        director35.preflight('bonsai-27b')
+        try:
+            director35.preflight('bonsai-27b')
+        except (ValueError, OSError, AttributeError, RuntimeError) as error:
+            if not req.get('single_director_27b'):
+                raise  # Old projects and explicit legacy director requests remain unchanged.
+            req.update(director_engine='9b', rewriter_thinking=False,
+                       whole_song_director=False, dual_director=False,
+                       single_director_27b=False,
+                       director_route=f'bonsai_27b_unavailable_9b: {error}')
         return req
     try:
         director35.preflight()
@@ -1132,6 +1142,15 @@ def start(req):
     dual = req.get('dual_director', False)
     if not isinstance(dual, bool):
         raise ValueError('雙導演設定必須為布林值。')
+    # New 5070 jobs use one Bonsai 27B for both whole-song planning and the
+    # per-clip H3 writer. Historical jobs carry no opt-in flag and retain V2.
+    if (backend.PORT == 8193 and req.get('rewrite', True)
+            and not req.get('direct_script') and not req.get('prompt_source_job')
+            and req.get('director_engine', 'bonsai-27b') != '9b'):
+        req.update(director_engine='bonsai-27b', rewriter_thinking=True,
+                   whole_song_director=True, dual_director=True,
+                   single_director_27b=True)
+    dual = req.get('dual_director', False)
     if dual:
         if backend.PORT != 8193 or not req.get('rewrite', True) or req.get('direct_script'):
             raise ValueError('雙導演僅支援 5070 本機自動導演。')
@@ -1141,6 +1160,7 @@ def start(req):
             from banana_mv.dual_director import NATIVE_VERSION
             req.update(dual_director_version=NATIVE_VERSION, lean_commission=True)
     req = route_director(req)
+    dual = req.get('dual_director', False)  # 27B preflight may select the 9B backup.
     if dual and req.get('director_engine') not in ('35b', 'bonsai-27b'):
         raise ValueError('雙導演需要可用的 35B 或 Bonsai 27B，不會自動降級為9B。')
     full_director = req.get('whole_song_director', False)
@@ -1272,7 +1292,7 @@ def start(req):
     fallback_prompt(req['prompt'], False, '', len(images))
     images_comfy = [img['comfy_name'] for img in images]
     options = graph_options(req, plan[0]['seconds'])
-    if req['plan_review'] and req.get('rewrite', True):
+    if req['plan_review'] and req.get('rewrite', True) and not req.get('single_director_27b'):
         graph = {'encoder': {'class_type': 'CLIPLoader', 'inputs': {'clip_name': cfg['rewriter']['model']}},
                  'generate': {'class_type': 'TextGenerate', 'inputs': {}}}
         if options['h3_nvfp4']:
@@ -1286,7 +1306,7 @@ def start(req):
     if (options.get('anti_jelly') or options.get('sage_attention')) and req['plan_review'] and req.get('rewrite', True):
         graph.update(build_workflow(images_comfy, 'preflight.wav', *size, plan[0]['model_frames'], '', seed, **options))
     preflight(cfg, graph)
-    if dual and not source_plan:
+    if dual and not source_plan and not req.get('single_director_27b'):
         from banana_mv.dual_director import native_config, native_mode, nine_config
         nine = native_config(cfg) if native_mode(req) else nine_config(cfg)
         preflight(nine, {'encoder':{'class_type':'CLIPLoader','inputs':{'clip_name':nine['rewriter']['model']}},
@@ -1361,7 +1381,13 @@ def open_furnace(job_id,revision):
         if any(s.get('prompt_id') or s.get('prompt') or s.get('status')=='done' for s in job['segments']):
             raise ValueError('此專案已有開拍內容，不能重複確認丹方。')
         req = job['request']
-        cfg=backend.project_config(dict(req, director_engine='9b') if req.get('whole_song_director') else req)
+        if req.get('single_director_27b'):
+            from banana_mv import director35
+            director35.unload_warm()  # Approval ends the planning server before per-clip 27B/H3.
+        cfg=backend.project_config(
+            dict(req, director_engine='9b')
+            if req.get('whole_song_director') and not req.get('single_director_27b')
+            else req)
         q=backend.comfy(cfg,'/queue')
         if q.get('queue_running') or q.get('queue_pending'):
             raise ValueError('ComfyUI 還有工作，請稍後開爐。')
@@ -1627,7 +1653,10 @@ def resume(job_id,rewrite_retries=None):
         req = job['request']
         saved_full_plan = req.get('whole_song_director') and all(
             s.get('director_plan', {}).get('shots') for s in job['segments'])
-        cfg=backend.project_config(dict(req, director_engine='9b') if saved_full_plan else req)
+        cfg=backend.project_config(
+            dict(req, director_engine='9b')
+            if saved_full_plan and not req.get('single_director_27b')
+            else req)
         queue=backend.comfy(cfg,'/queue')
         if queue.get('queue_running') or queue.get('queue_pending'):
             raise ValueError('ComfyUI 仍在執行工作，請等佇列清空再續跑。')

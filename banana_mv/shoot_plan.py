@@ -728,7 +728,7 @@ def write_shoot_prompt(cfg,req,segment,originals,tail,rewrite,progress=None):
             )
         else:
             context['first_frame']='<Picture 1> is the actual previous last frame, not another actor.'
-    generic35 = cfg.get('director35') is not None
+    generic35 = cfg.get('director35') is not None and not cfg.get('_native_h3_27b')
     if generic35:
         from banana_mv.director_draft import SYSTEM, VERSION, DELIVERY, assemble
         from banana_mv.director_library import creative_prompt
@@ -1103,7 +1103,7 @@ def _write_lean_prompt(cfg, req, segment, originals, tail, rewrite, progress,
     from banana_mv.dual_director import native_mode, finalize_native_shots
     native_dual = native_mode(req)
     refs = ([tail] if tail else []) + list(originals)
-    generic35 = cfg.get('director35') is not None
+    generic35 = cfg.get('director35') is not None and not cfg.get('_native_h3_27b')
     text = lean_commission(req, segment, tail, row, shoot_event, context, vocals, pictures, connected,
                            creative35=generic35)
     if generic35:
@@ -1149,7 +1149,7 @@ def _write_lean_prompt(cfg, req, segment, originals, tail, rewrite, progress,
             # 修稿與重寫只處理格式或衝突，關掉 thinking 讓它快速交稿。
             call_cfg = dict(cfg, rewriter=dict(cfg['rewriter'], thinking=False, max_length=8192))
         # A scoped cast repair keeps the existing shot instead of re-directing it.
-        active_system = (draft_system if cfg.get('director35') is not None
+        active_system = (draft_system if generic35
                          and not (repairs and attempts is not base and
                                   attempts[-1][0] == 'text' and
                                   attempts[-1][1].startswith('REPAIR THIS CLIP ONLY.'))
