@@ -875,6 +875,25 @@ def _stream_shots(cfg, req, segments, originals, work, rewrite, task, fingerprin
     # Checkpoints written before outline index keys simply have none.
     state.setdefault('beat_keys', [])
     state.setdefault('notebook', [])
+    if req.get('director_engine') == 'bonsai-27b' and 'agent_brief' not in state:
+        server = cfg.get('_director35_server')
+        lab = getattr(server, 'lab', None) if server is not None else None
+        if lab is not None and getattr(lab, 'BASE', None):
+            try:
+                from banana_mv import director_agent
+                brief_summary = json.dumps({
+                    'style': task.get('style'),
+                    'duration': task.get('duration'),
+                    'brief': task.get('brief', '')[:1200],
+                    'author_setup': task.get('author_setup', '')[:800],
+                    'active_action_loras': _active_lora_hints(req),
+                }, ensure_ascii=False)
+                agent_res = director_agent.gather_director_brief(lab, brief_summary)
+                state['agent_brief'] = agent_res
+                atomic_json(work / 'director_agent_log.json', agent_res)
+                save()
+            except Exception:
+                state['agent_brief'] = {'trace': [], 'director_note': ''}
     accepted = state['accepted']
     pictures = _pictures(originals)
 

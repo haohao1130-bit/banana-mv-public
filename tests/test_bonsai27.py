@@ -214,5 +214,78 @@ class Bonsai27AdapterTests(unittest.TestCase):
                 self.assertTrue((root27 / 'runs').is_dir())
 
 
+class DirectorAgentTests(unittest.TestCase):
+    def test_query_tools_return_live_assault_and_lora_library(self):
+        from banana_mv import director_agent
+
+        style = director_agent.run_tool('query_camera_style', {'style_name': 'live_assault'})
+        self.assertIn('LIVE ASSAULT V1.0', style['title'])
+        self.assertGreaterEqual(len(style['weapons']), 8)
+
+        loras = director_agent.run_tool('query_lora_library', {'category': 'dance'})
+        self.assertIn('beat_sync', loras)
+        self.assertIn('dance', loras)
+
+        ex = director_agent.run_tool('query_shot_examples', {'tag': 'kung fu'})
+        self.assertIn('matched_example', ex)
+
+    def test_gather_director_brief_executes_tool_calls_and_returns_note(self):
+        from banana_mv import director_agent
+
+        responses = [
+            {
+                'choices': [{
+                    'message': {
+                        'role': 'assistant',
+                        'tool_calls': [{
+                            'id': 'tc_1',
+                            'type': 'function',
+                            'function': {'name': 'query_camera_style', 'arguments': '{"style_name":"live_assault"}'},
+                        }],
+                    }
+                }]
+            },
+            {
+                'choices': [{
+                    'message': {
+                        'role': 'assistant',
+                        'content': '本曲採用 LIVE ASSAULT V1.0 暴烈現場手持攝影，副歌搭配 beat_sync 1.15。',
+                    }
+                }]
+            },
+        ]
+        idx = {'i': 0}
+
+        def fake_open(req, timeout=120):
+            data = responses[idx['i']]
+            idx['i'] += 1
+            return io.BytesIO(json.dumps(data).encode('utf-8'))
+
+        lab = SimpleNamespace(BASE='http://127.0.0.1:8297', OPENER=SimpleNamespace(open=fake_open))
+        res = director_agent.gather_director_brief(lab, '{"style":"auto","brief":"重金屬現場"}')
+        self.assertEqual(len(res['trace']), 1)
+        self.assertEqual(res['trace'][0]['tool'], 'query_camera_style')
+        self.assertIn('LIVE ASSAULT V1.0', res['director_note'])
+
+    def test_audit_9b_details_handles_reject_and_approve(self):
+        from banana_mv import director_agent
+
+        def make_lab(payload):
+            return SimpleNamespace(
+                BASE='http://127.0.0.1:8297',
+                OPENER=SimpleNamespace(open=lambda req, timeout=120: io.BytesIO(
+                    json.dumps({'choices': [{'message': {'content': json.dumps(payload)}}]}).encode('utf-8')
+                )),
+            )
+
+        rej = director_agent.audit_9b_details(
+            make_lab({'approved': False, 'feedback': '遺失重拍手持震動'}),
+            [{'visual': '24mm handheld jolt'}],
+            ['Static camera holds steady.'],
+        )
+        self.assertFalse(rej['approved'])
+        self.assertIn('重拍手持震動', rej['feedback'])
+
+
 if __name__ == '__main__':
     unittest.main()

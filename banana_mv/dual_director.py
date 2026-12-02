@@ -131,6 +131,15 @@ def prepare(cfg, req, segment, work, rewrite, cancelled=None):
         except (ValueError, SceneStateError) as failure:
             error = failure
             continue
+        if attempt == 0 and req.get('director_engine') == 'bonsai-27b':
+            server = cfg.get('_director35_server')
+            lab = getattr(server, 'lab', None) if server is not None else None
+            if lab is not None and getattr(lab, 'BASE', None):
+                from banana_mv import director_agent
+                qc = director_agent.audit_9b_details(lab, task['shots'], details)
+                if not qc.get('approved', True) and qc.get('feedback'):
+                    error = SceneStateError(f'27B 審片退件：{qc["feedback"]}')
+                    continue
         row = with_details(segment['director_plan'], details)
         segment['dual_director_cache'] = {
             'input_sha256': digest(task), 'content_sha256': digest(details),
