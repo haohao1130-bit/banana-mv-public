@@ -102,16 +102,66 @@ class BatchH3Tests(unittest.TestCase):
                     'clip_index': 2,
                     'reason': '<Picture 1> used as actor',
                     'fixed_facts': 'Use <Picture 2> for S1.',
+                }, {
+                    'clip_index': 2,
+                    'reason': 'Subject 3 duplicated on second camera angle',
+                    'fixed_facts': 'Camera follows the same existing Subject 3 in the right-front lane.',
                 }]
             })
+            scan_calls = iter([scan_json, scan_json, '{"issues": []}'])
             with mock.patch.object(batch_h3.dual_director, 'native_segment', return_value='repaired 2') as mock_nat:
-                report = batch_h3.scan_and_repair_whole_song({}, job, ['a.png'], work, lambda *_: scan_json)
+                report = batch_h3.scan_and_repair_whole_song(
+                    {}, job, ['a.png'], work, lambda *_: next(scan_calls))
+                repair_seg = mock_nat.call_args.args[1]
+                self.assertIn('Use <Picture 2>', repair_seg['director_plan']['repair_note'])
+                self.assertIn('Subject 3 duplicated', repair_seg['director_plan']['repair_note'])
+                self.assertEqual(repair_seg['prompt'], 'original 2')
 
             self.assertEqual(report['status'], 'repaired')
             self.assertEqual(report['repaired_clips'], [2])
             self.assertEqual(mock_nat.call_count, 1)
             self.assertEqual((work / '02_prompt_v1.txt').read_text(encoding='utf-8'), 'repaired 2')
             self.assertTrue((work / 'whole_song_scan_report.json').is_file())
+            checkpoint = json.loads((work / 'whole_song_scan_checkpoint.json').read_text(encoding='utf-8'))
+            self.assertTrue(checkpoint['repairs']['2']['verified'])
+
+    def test_repair_does_not_adopt_unmodified_or_unverified_prompt(self):
+        from banana_mv.scene_state import SceneStateError
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            segments = _make_segments(2)
+            for seg in segments:
+                seg['prompt'] = f'original {seg["index"]}'
+                (work / f'{seg["index"]:02d}_prompt_v1.txt').write_text(
+                    seg['prompt'], encoding='utf-8')
+            job = {'id': 'repair_guard', 'request': {'mode': 'chain5'}, 'segments': segments}
+            issue = json.dumps({'issues': [{
+                'clip_index': 1, 'reason': 'Duplicated performer',
+                'fixed_facts': 'One continuous Subject 3',
+            }]})
+
+            with mock.patch.object(batch_h3.dual_director, 'native_segment', return_value='original 1'):
+                with self.assertRaisesRegex(SceneStateError, '完全相同'):
+                    batch_h3.scan_and_repair_whole_song(
+                        {}, job, ['a.png'], work, lambda *_: issue)
+            self.assertEqual(segments[1]['prompt'], 'original 1')
+            self.assertEqual((work / '01_prompt_v1.txt').read_text(encoding='utf-8'), 'original 1')
+
+            (work / 'whole_song_scan_checkpoint.json').unlink()
+            calls = iter([issue, issue, issue])
+            with mock.patch.object(batch_h3.dual_director, 'native_segment', return_value='changed 1'):
+                with self.assertRaisesRegex(SceneStateError, '仍有問題'):
+                    batch_h3.scan_and_repair_whole_song(
+                        {}, job, ['a.png'], work, lambda *_: next(calls))
+            self.assertEqual(segments[1]['prompt'], 'original 1')
+            self.assertEqual((work / '01_prompt_v1.txt').read_text(encoding='utf-8'), 'original 1')
+
+    def test_scan_window_uses_actual_segment_duration(self):
+        segments = _make_segments(1)
+        segments[0].pop('end')
+        segments[0]['prompt'] = 'test'
+        scan = batch_h3._build_scan_prompt(segments)
+        self.assertIn('0.00s - 10.00s', scan)
 
 
 if __name__ == '__main__':

@@ -132,6 +132,30 @@ class DualDirectorTests(TestCase):
         self.assertEqual(self.seg['end_state'], {'pose': 'settled'})
         self.assertEqual(self.seg['prompt_profile']['source'], 'dual_director_native_9b')
 
+    def test_global_scan_feedback_and_original_prompt_reach_native_writer(self):
+        req = dict(self.req, director_engine='bonsai-27b',
+                   single_director_27b=True)
+        req.pop('dual_director')
+        cfg = dict(self.cfg, director35={'engine': 'bonsai-27b'})
+        before = copy.deepcopy(self.seg['director_plan'])
+        self.seg['prompt'] = ('subject_definitions:\\n<Subject 3> = <Picture 4>\\n'
+                              'detailed_description:\\n[Shot 1] Existing shot.\\n')
+        self.seg['director_plan']['repair_note'] = (
+            'GLOBAL SCAN REPAIR: Subject 3 re-enters instead of staying in one lane.\\n'
+            'FIXED FACTS: Follow the original performer; keep valid camera choreography.'
+        )
+        note = self.seg['director_plan']['repair_note']
+        with mock.patch('banana_mv.shoot_plan.write_shoot_prompt',
+                        return_value='fixed H3 prompt') as writer:
+            result = server.local_prompt(cfg, req, self.seg, ['one', 'two'], False)
+        candidate = writer.call_args.args[2]
+        self.assertEqual(result, 'fixed H3 prompt')
+        self.assertEqual(candidate['scan_repair_note'], note)
+        self.assertIn('[Shot 1] Existing shot.', candidate['scan_repair_previous_h3'])
+        self.assertEqual(candidate['director_plan']['shots'], before['shots'])
+        self.assertNotIn('GLOBAL SCAN REPAIR', candidate['director_plan']['event'])
+        self.assertEqual(self.seg['director_plan']['repair_note'], note)
+
     def test_single_bonsai_writer_preserves_gpu_transport_and_six_fields(self):
         req = dict(self.req, director_engine='bonsai-27b', single_director_27b=True)
         req.pop('dual_director')
