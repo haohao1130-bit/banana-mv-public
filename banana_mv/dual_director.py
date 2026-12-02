@@ -259,6 +259,9 @@ def native_segment(req, segment, originals, tail, cfg, rewrite, progress=None):
     try:
         prompt = write_shoot_prompt(writer_cfg, local_req, candidate, originals, tail, rewrite, progress)
     except (ValueError, RuntimeError, OSError) as original_error:
+        from banana_mv import services
+        if getattr(services, '_REWRITE_STOP', None) and services._REWRITE_STOP.is_set():
+            raise InterruptedError('已停止 27B 寫稿。') from original_error
         if not single_27b:
             raise
         # 9B is a bounded backup, never an additional successful-path director.
