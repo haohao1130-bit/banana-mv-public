@@ -719,14 +719,54 @@ def worker(job, cfg, original, song, drive):
                     return job['id'] in CANCEL
 
                 will_pause_for_review = bool(job['request'].get('plan_review') and not approved_review)
+                single_27b_batch = bool(
+                    job['request'].get('single_director_27b')
+                    and not job['request'].get('prompt_source_job')
+                    and not will_pause_for_review
+                )
+                use_warm_27b = bool(job['request'].get('whole_song_director') or single_27b_batch)
                 runtime = (director35.warm_session(cfg, cancelled, unload_on_success=not will_pause_for_review)
-                           if job['request'].get('whole_song_director')
+                           if use_warm_27b
                            else nullcontext(cfg))
                 with runtime as song_cfg:
                     plan = whole_song.ensure_whole_song_plan(
                         song_cfg, job['request'], job['segments'], original, work, backend.rewrite_local,
                         progress=report_drafts, cancelled=cancelled,
                     )
+                    if job['id'] in CANCEL:
+                        job['status']='cancelled'; write_state(job); return
+                    for index, (seg, row) in enumerate(zip(job['segments'], plan['segments'])):
+                        seg['director_plan'] = row
+                        if plan['version'] in (5,6,whole_song.VERSION):
+                            seg.pop('shoot_setup',None)
+                            seg['fixed_reference_settings']=plan.get('shared_setup','')
+                            seg['direction_ending_contract']=plan['ending_contract']
+                        if plan['version']==4:
+                            seg['prompt']=row['prompt']
+                            (work/f'{seg["index"]:02d}_prompt_v1.txt').write_text(row['prompt'],encoding='utf-8')
+                            seg['prompt_profile']={'source':'whole_song_director','writer_calls':0,'contract_check_calls':0}
+                        if plan['version'] in (3,4):
+                            seg['direction_constraints']=plan['constraints']
+                            seg['direction_closing_shot']=plan['closing_shot']
+                            seg['direction_requires_change']=plan['requires_change']
+                            if 'project_scope' in plan:
+                                seg['direction_ending_plan']=plan.get('ending_plan')
+                                seg['direction_ending_contract']=plan['ending_contract']
+                        if index and plan['version'] not in (5,whole_song.VERSION):
+                            seg['previous_planned_event'] = plan['segments'][index-1]['event']
+                    if single_27b_batch:
+                        from banana_mv import batch_h3
+                        job['status'] = 'prewriting_h3'; write_state(job)
+                        deferred_9b = batch_h3.prewrite_all_h3_prompts(
+                            song_cfg, job, original, work, backend.rewrite_local,
+                            write_state=write_state, cancelled=cancelled, progress=rewrite_progress,
+                        )
+                        job['status'] = 'scanning_h3'; write_state(job)
+                        batch_h3.scan_and_repair_whole_song(
+                            song_cfg, job, original, work, backend.rewrite_local,
+                            write_state=write_state, cancelled=cancelled, progress=rewrite_progress,
+                        )
+                        job['_deferred_9b_segments'] = [s['index'] for s in deferred_9b]
                 if job['id'] in CANCEL:
                     job['status']='cancelled'; write_state(job); return
             elif direct_script or job['request'].get('director_schema')==6:
@@ -785,6 +825,36 @@ def worker(job, cfg, original, song, drive):
                 raise ValueError('丹方尚未完整，不能進入審閱或開爐。')
             job.update(status='plan_ready',plan_revision=plan_revision(job))
             write_state(job);return
+        if (job['request'].get('single_director_27b')
+                and not job['request'].get('prompt_source_job')
+                and any(not s.get('prompt') or s.get('refresh_prompt') for s in job['segments'])):
+            from banana_mv import batch_h3
+            with director35.warm_session(cfg, lambda: job['id'] in CANCEL, unload_on_success=True) as song_cfg:
+                job['status'] = 'prewriting_h3'; write_state(job)
+                deferred_9b = batch_h3.prewrite_all_h3_prompts(
+                    song_cfg, job, original, work, backend.rewrite_local,
+                    write_state=write_state, cancelled=lambda: job['id'] in CANCEL, progress=rewrite_progress,
+                )
+                job['status'] = 'scanning_h3'; write_state(job)
+                batch_h3.scan_and_repair_whole_song(
+                    song_cfg, job, original, work, backend.rewrite_local,
+                    write_state=write_state, cancelled=lambda: job['id'] in CANCEL, progress=rewrite_progress,
+                )
+                job['_deferred_9b_segments'] = [s['index'] for s in deferred_9b]
+        deferred_indices = set(job.pop('_deferred_9b_segments', []) or [])
+        if deferred_indices:
+            for seg in job['segments']:
+                if seg['index'] not in deferred_indices:
+                    continue
+                i = seg['index']
+                has_tail = is_continuation(job['request']['mode']) and i > 0
+                backup_req = dict(job['request'], single_director_27b=False, director_engine='9b', rewriter_thinking=False)
+                prompt = dual_director.native_segment(backup_req, seg, original, has_tail, cfg, backend.rewrite_local, progress=rewrite_progress)
+                seg['prompt'] = prompt
+                (work / f'{i:02d}_prompt_v1.txt').write_text(prompt, encoding='utf-8')
+                seg['writer_fallback'] = {'engine': '9b', 'reason': seg.pop('_deferred_9b_reason', '27B failed')}
+                seg['prompt_profile'] = {'source': 'whole_song_native_27b', 'fallback': '9b'}
+                seg.pop('refresh_prompt', None)
         ledger=None
         if job['request'].get('scene_state_version')==1:
             if job['id'] in CANCEL:
@@ -888,7 +958,12 @@ def worker(job, cfg, original, song, drive):
             elif native_dual:
                 # Reuse an existing V2 prompt only when its opening lineage is
                 # unchanged. Never reuse a V1 appended-detail prompt.
-                if (job.get('resuming') and saved.is_file() and not seg.get('refresh_prompt')
+                if (job['request'].get('single_director_27b') and seg.get('prompt')
+                        and not seg.get('refresh_prompt')
+                        and seg.get('prompt_profile', {}).get('source') == 'whole_song_native_27b'):
+                    from banana_mv.core import normalize_mv_prompt
+                    prompt = normalize_mv_prompt(seg['prompt'], len(original) + int(bool(tail)))
+                elif (job.get('resuming') and saved.is_file() and not seg.get('refresh_prompt')
                         and (seg.get('prompt_profile', {}).get('source') == 'whole_song_native_27b'
                              if job['request'].get('single_director_27b')
                              else seg.get('prompt_profile', {}).get('source') == 'dual_director_native_9b'
