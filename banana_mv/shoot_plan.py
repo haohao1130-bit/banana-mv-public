@@ -1121,7 +1121,9 @@ def _write_lean_prompt(cfg, req, segment, originals, tail, rewrite, progress,
     hidden = absent_pictures(row.get('event', ''), context.get('fixed_reference_settings', ''))
     pictures_parts = []
     for number, path in enumerate(refs, 1):
-        if number in hidden:
+        if isinstance(path, bool):
+            pictures_parts.append(('text', f'<Picture {number}>: preceding clip continuity frame (not yet rendered; continuity anchor only, do not treat as a character).'))
+        elif number in hidden:
             pictures_parts.append(('text', f'<Picture {number}>: not in this clip (image withheld; do not use it).'))
         else:
             image = _pictures([path])[1]          # ('image', 縮好的圖)；標籤用正確編號
