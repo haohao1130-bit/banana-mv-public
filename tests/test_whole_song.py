@@ -505,6 +505,140 @@ class WholeSongTests(TestCase):
         self.assertEqual(json.loads(outline.args[2][0][1])['director_agent_note'], trace['director_note'])
         self.assertEqual(json.loads(batch.args[2][-2][1])['director_agent_note'], trace['director_note'])
 
+    def test_bonsai_retries_python_rejected_outline_three_times_then_accepts(self):
+        req = {'whole_song_director': True, 'dual_director': True,
+               'single_director_27b': True, 'director_engine': 'bonsai-27b',
+               'prompt': 'Two performers exchange the lead.'}
+        slots = segments(30, 15)
+        for seg in slots:
+            seg.update(song_seconds=30, segment_count=2)
+        beats = [{'index': i, 'event': f'Beat {i}'} for i in (1, 2)]
+        clips = [{'index': i, 'handoff': f'Position {i}', 'shots': [
+            {'at': 0, 'mode': 'story', 'visual': f'Shot {i}.'}]} for i in (1, 2)]
+        writer = mock.Mock(side_effect=[
+            {'setup': 'Stable set.'},  # Missing beats.
+            {'beats': [beats[0]]},    # Missing the second clip.
+            {'beats': [beats[0], {'index': 1, 'event': 'Duplicate index'}]},
+            {'beats': beats},
+            {'clips': clips},
+        ])
+        plan = whole_song.ensure_whole_song_plan(
+            self.cfg, req, slots, self.images, self.work, writer)
+        self.assertEqual(len(plan['segments']), 2)
+        self.assertEqual(writer.call_count, 5)
+        outlines = writer.call_args_list[:4]
+        for previous, current in zip(outlines, outlines[1:]):
+            retry_task = json.loads(current.args[2][0][1])
+            self.assertIn('previous_validation_error', retry_task)
+            self.assertIn('repair_instruction', retry_task)
+            self.assertEqual(retry_task['required_clip_indices'], [1, 2])
+            self.assertEqual(current.args[2][1:], previous.args[2][1:])
+        retry_log = json.loads((self.work/'whole_song_27b_retry_log.json').read_text())
+        self.assertEqual([x['phase'] for x in retry_log['events']],
+                         ['outline', 'outline', 'outline'])
+        self.assertEqual([x['attempt'] for x in retry_log['events']], [1, 2, 3])
+        self.assertTrue((self.work/'outline.json').is_file())
+        self.assertTrue((self.work/'seg_02.json').is_file())
+
+    def test_bonsai_python_slot_rejection_retries_only_unaccepted_shot(self):
+        req = {'whole_song_director': True, 'dual_director': True,
+               'single_director_27b': True, 'director_engine': 'bonsai-27b',
+               'prompt': 'Two scenes and a hard cut.'}
+        slots = segments(30, 15)
+        for seg in slots:
+            seg.update(song_seconds=30, segment_count=2)
+        beats = [{'index': i, 'event': f'Beat {i}'} for i in (1, 2)]
+        first = {'index': 1, 'handoff': 'Lead faces right', 'shots': [
+            {'at': 0, 'mode': 'story', 'visual': 'Accepted first scene.'}]}
+        bad = {'index': 2, 'handoff': 'Lead exits', 'shots': [
+            {'at': 15, 'mode': 'story', 'visual': 'INVALID absolute time.'}]}
+        repaired = {'index': 2, 'handoff': 'Lead exits', 'shots': [
+            {'at': 0, 'mode': 'story', 'visual': 'Corrected second scene.'}]}
+        seen = []
+
+        def writer(cfg, system, parts, _call_id):
+            if not seen:
+                seen.append('outline')
+                return {'beats': beats}
+            task = json.loads(parts[-1][1])
+            seen.append(task)
+            if len(seen) == 2:
+                self.assertEqual(task['required_clip_indices'], [1, 2])
+                raw = json.dumps({'clips': [first, bad]})
+                # Exercise the real streaming callback; Python must defer
+                # its rejection until raw output has been persisted.
+                cfg['_director35_draft_progress'](raw)
+                return raw
+            self.assertEqual(task['required_clip_indices'], [2])
+            self.assertEqual(task['incoming_handoff'], 'Lead faces right')
+            self.assertIn('第 2 槽第 1 鏡起點無效',
+                          task['previous_validation_error'])
+            self.assertIn('Do not rewrite accepted clips',
+                          task['repair_instruction'])
+            self.assertTrue((self.work/'seg_01.json').is_file())
+            raw = json.dumps({'clips': [repaired]})
+            cfg['_director35_draft_progress'](raw)
+            return raw
+
+        plan = whole_song.ensure_whole_song_plan(
+            self.cfg, req, slots, self.images, self.work, writer)
+        self.assertEqual(len(seen), 3)
+        self.assertIn('Accepted first scene.', plan['segments'][0]['event'])
+        self.assertIn('Corrected second scene.', plan['segments'][1]['event'])
+        self.assertNotIn('INVALID', plan['segments'][1]['event'])
+        self.assertEqual(json.loads((self.work/'seg_01.json').read_text())['index'], 1)
+        logs = json.loads((self.work/'whole_song_27b_retry_log.json').read_text())
+        self.assertEqual(len(logs['events']), 1)
+        self.assertEqual(logs['events'][0]['next_pending_clip'], 2)
+        self.assertEqual(logs['events'][0]['error_type'], 'SceneStateError')
+
+    def test_bonsai_raises_after_three_failed_slot_retries_with_checkpoint(self):
+        req = {'whole_song_director': True, 'dual_director': True,
+               'single_director_27b': True, 'director_engine': 'bonsai-27b'}
+        slots = segments(15, 15)
+        for seg in slots:
+            seg.update(song_seconds=15, segment_count=1)
+        wrong = {'clips': [{'index': 1, 'handoff': 'Wrong time',
+                            'shots': [{'at': 15, 'mode': 'story',
+                                       'visual': 'Outside clip duration.'}]}]}
+        writer = mock.Mock(side_effect=[
+            {'beats': [{'index': 1, 'event': 'One event'}]},
+            wrong, wrong, wrong, wrong,
+        ])
+        with self.assertRaisesRegex(whole_song.SceneStateError, '已重試 3 次'):
+            whole_song.ensure_whole_song_plan(
+                self.cfg, req, slots, self.images, self.work, writer)
+        self.assertEqual(writer.call_count, 5)
+        self.assertTrue((self.work/'whole_song_checkpoint.json').is_file())
+        self.assertFalse((self.work/'seg_01.json').exists())
+        self.assertFalse((self.work/'director_plan.json').exists())
+        logs = json.loads((self.work/'whole_song_27b_retry_log.json').read_text())
+        self.assertEqual(len(logs['events']), 3)
+        self.assertEqual([e['attempt'] for e in logs['events']], [1, 2, 3])
+        self.assertTrue(all('起點無效' in e['python_feedback']
+                            for e in logs['events']))
+
+    def test_bonsai_retries_temporary_transport_failure_and_preserves_outline(self):
+        req = {'whole_song_director': True, 'dual_director': True,
+               'single_director_27b': True, 'director_engine': 'bonsai-27b'}
+        slots = segments(15, 15)
+        for seg in slots:
+            seg.update(song_seconds=15, segment_count=1)
+        beats = [{'index': 1, 'event': 'Actor crosses the stage.'}]
+        clips = {'clips': [{'index': 1, 'handoff': 'Facing left',
+                            'shots': [{'at': 0, 'mode': 'story',
+                                       'visual': 'Actor crosses the stage.'}]}]}
+        writer = mock.Mock(side_effect=[
+            {'beats': beats}, RuntimeError('SSE interrupted'), clips,
+        ])
+        plan = whole_song.ensure_whole_song_plan(
+            self.cfg, req, slots, self.images, self.work, writer)
+        self.assertEqual(len(plan['segments']), 1)
+        self.assertEqual(writer.call_count, 3)
+        task = json.loads(writer.call_args_list[2].args[2][-1][1])
+        self.assertIn('SSE interrupted', task['previous_validation_error'])
+        self.assertEqual(task['required_clip_indices'], [1])
+
     def test_35b_checkpoints_streamed_slots_before_completion_and_resumes(self):
         req = {'whole_song_director': True, 'director_engine': '35b'}
         slots = segments(204.84, 15)
